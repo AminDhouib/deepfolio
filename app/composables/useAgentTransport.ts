@@ -285,7 +285,7 @@ export function createWorkspaceAgentTransport(
       ...timeouts,
       capabilities: {
         searchProvider,
-        canRead: ['tavily', 'firecrawl', 'keenable', 'parallel', 'exa', 'webrouter'].includes(
+        canRead: ['tavily', 'firecrawl', 'context', 'keenable', 'parallel', 'exa', 'webrouter'].includes(
           searchProvider,
         ),
         concurrencyLimit: normalizeConcurrencyLimit(publicConfig.webSearchConcurrencyLimit),

@@ -188,6 +188,14 @@
       supportsCustomApiBase: true,
     },
     {
+      label: 'Context.dev',
+      value: 'context',
+      help: 'settings.webSearch.providers.context.help',
+      // Only kept for easy reference in i18n Ally
+      _help: t('settings.webSearch.providers.context.help'),
+      link: 'https://context.dev',
+    },
+    {
       label: 'Google PSE',
       value: 'google-pse',
       help: 'settings.webSearch.providers.google-pse.help',
@@ -822,6 +830,7 @@
                 :label="$t('settings.webSearch.apiKey')"
                 :required="
                   config.webSearch.provider === 'exa' ||
+                  config.webSearch.provider === 'context' ||
                   (!config.webSearch.apiBase &&
                     !['youcom', 'parallel', 'keenable', 'webrouter'].includes(
                       config.webSearch.provider,

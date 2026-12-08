@@ -1,3 +1,4 @@
+import { CONTEXT_API_BASE } from '~~/lib/core/context-search'
 import { KEENABLE_API_BASE } from '~~/lib/core/keenable-search'
 import { resolveWebSearchApiBase, TAVILY_API_BASE } from '~~/lib/core/web-search'
 import type { ConfigAi, ConfigWebSearch } from '~~/shared/types/config'
@@ -156,6 +157,17 @@ export async function testSearchConnection(
         headers: { 'X-Api-Key': key, Accept: 'application/json' },
       })
     }
+    case 'context':
+      if (!key) return fail('missingFields')
+      return run(
+        `${CONTEXT_API_BASE}/web/search`,
+        post(
+          { numResults: 1, highlightsOptions: { enabled: true, maxCharacters: 1000 } },
+          bearer(key),
+        ),
+        (data) =>
+          (data.partial === undefined || data.partial === false) && Array.isArray(data.results),
+      )
     case 'keenable':
       return run(
         `${KEENABLE_API_BASE}/search${key ? '' : '/public'}`,

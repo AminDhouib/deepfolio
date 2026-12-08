@@ -132,6 +132,9 @@
           "advancedSearch": "高质量搜索",
           "searchTopicHelp": "搜索特定领域的信息，获得更精确的结果。默认为“通用” (general)。"
         },
+        "context": {
+          "help": "通过与查询相关的 Highlights 搜索网页，并按需读取页面。需要在 {0} 获取 API key。"
+        },
         "google-pse": {
           "title": "Google PSE",
           "help": "使用 Google 可编程搜索引擎。需要来自 Google Cloud Console / PSE Console 的 API 密钥和 PSE ID。在 {0} 查看详情。",

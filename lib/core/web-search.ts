@@ -1,3 +1,8 @@
+import {
+  buildContextFilters,
+  createContextReadSource,
+  searchWithContext,
+} from '~~/lib/core/context-search'
 import { type ReadSourceFunction } from '~~/lib/core/read-source'
 import { buildExaFilters, createExaReadSource, searchWithExa } from '~~/lib/core/exa-search'
 import { requestFirecrawl } from '~~/lib/core/firecrawl-request'
@@ -49,7 +54,7 @@ export type WebSearchConfig = {
   tavilySearchTopic?: 'general' | 'news' | 'finance'
   /**
    * Custom fetch implementation (server-only). Used to route Google PSE /
-   * You.com / Serply / Keenable / Exa requests through an outbound proxy. The Axios
+   * You.com / Context / Serply / Keenable / Exa requests through an outbound proxy. The Axios
    * paths for Tavily and Firecrawl use `HTTP(S)_PROXY` instead. Never set in the browser.
    */
   fetch?: typeof fetch
@@ -188,6 +193,10 @@ export function buildSearchFilters(provider: ConfigWebSearchProvider, options: W
       // Explicit publication-date windows (cdr) are not applied reliably.
       limitations: hasDates ? ['time' as const] : [],
     }
+  }
+  if (provider === 'context') {
+    const { context, limitations } = buildContextFilters(options)
+    return { google: {}, firecrawl: {}, tavily: {}, context, limitations }
   }
   if (provider === 'keenable') {
     const { keenable, limitations } = buildKeenableFilters(options)
@@ -580,6 +589,8 @@ export async function searchWeb(
       throw new Error('WebRouter requires Server Mode (NUXT_PUBLIC_SERVER_MODE=true).')
     case 'serply':
       return searchWithSerply(config, query, options)
+    case 'context':
+      return searchWithContext(config, query, options)
     case 'keenable':
       return searchWithKeenable(config, query, options)
     case 'exa':
@@ -628,6 +639,7 @@ export function createReadSource(config: WebSearchConfig): ReadSourceFunction | 
       if (!result?.raw_content) return undefined
       return { url, finalUrl: result.url, content: result.raw_content, sourceType: 'page' }
     }
+  if (config.provider === 'context') return createContextReadSource(config)
   if (config.provider === 'keenable') return createKeenableReadSource(config)
   if (config.provider === 'exa') return createExaReadSource(config)
   if (config.provider === 'firecrawl')

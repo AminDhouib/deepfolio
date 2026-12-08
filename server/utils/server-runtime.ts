@@ -1,4 +1,5 @@
 import type { RuntimeConfig } from 'nuxt/schema'
+import { CONTEXT_API_BASE, isContextKeyError } from '~~/lib/core/context-search'
 import { EXA_API_BASE, isExaKeyError } from '~~/lib/core/exa-search'
 import { KEENABLE_API_BASE } from '~~/lib/core/keenable-search'
 import {
@@ -140,6 +141,7 @@ export function wrapReadSourceWithSsrfGuard(
 
 const pooledProviders = {
   tavily: 'Tavily',
+  context: 'Context.dev',
   'google-pse': 'Google PSE',
   youcom: 'You.com',
   serply: 'Serply',
@@ -149,6 +151,7 @@ const pooledProviders = {
 
 const fixedReadEndpoints: Partial<Record<ConfigWebSearchProvider, string>> = {
   tavily: TAVILY_API_BASE,
+  context: CONTEXT_API_BASE,
   keenable: KEENABLE_API_BASE,
   parallel: PARALLEL_SEARCH_ENDPOINT,
   exa: EXA_API_BASE,
@@ -172,11 +175,17 @@ function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
       {
         label: pooledProviders[pooled],
         signal: options.signal,
-        isKeyError: pooled === 'exa' ? isExaKeyError : undefined,
+        isKeyError:
+          pooled === 'context' ? isContextKeyError : pooled === 'exa' ? isExaKeyError : undefined,
       },
     )
   }
-  if (provider === 'tavily' || provider === 'exa' || (provider === 'keenable' && !keyless)) {
+  if (
+    provider === 'tavily' ||
+    provider === 'context' ||
+    provider === 'exa' ||
+    (provider === 'keenable' && !keyless)
+  ) {
     search.readSource = (url, options) =>
       getApiKeyPool(provider, apiKey).withKey(
         (key) => createReadSource({ ...config, apiKey: key })!(url, options),
@@ -185,16 +194,18 @@ function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
           signal: options.signal,
           // Page-level failures must not cool down an otherwise valid API key.
           isKeyError:
-            provider === 'exa'
-              ? isExaKeyError
-              : (error) => {
-                  const httpError = error as {
-                    status?: number
-                    response?: { status?: number }
-                  } | null
-                  const status = httpError?.response?.status ?? httpError?.status
-                  return status === 401 || status === 403
-                },
+            provider === 'context'
+              ? isContextKeyError
+              : provider === 'exa'
+                ? isExaKeyError
+                : (error) => {
+                    const httpError = error as {
+                      status?: number
+                      response?: { status?: number }
+                    } | null
+                    const status = httpError?.response?.status ?? httpError?.status
+                    return status === 401 || status === 403
+                  },
         },
       )
   } else {
