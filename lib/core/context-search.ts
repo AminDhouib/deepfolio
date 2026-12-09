@@ -16,6 +16,12 @@ class ContextHttpError extends Error {
   }
 }
 
+export class ContextQueryError extends Error {
+  constructor() {
+    super('Context.dev search queries must contain 1–500 characters; retry with a shorter query.')
+  }
+}
+
 export function isContextKeyError(error: unknown) {
   return error instanceof ContextHttpError && [401, 402, 403].includes(error.status)
 }
@@ -100,8 +106,7 @@ export async function searchWithContext(
   options: WebSearchOptions,
 ): Promise<WebSearchResult[]> {
   const count = options.maxResults ?? 5
-  if (!query.trim() || [...query.trim()].length > 500)
-    throw new Error('Context.dev search queries must contain 1–500 characters')
+  if (!query.trim() || [...query.trim()].length > 500) throw new ContextQueryError()
   if (!Number.isInteger(count) || count < 1)
     throw new Error('Context.dev result count must be a positive integer')
   const maxResults = Math.min(count, 100)
@@ -118,48 +123,34 @@ export async function searchWithContext(
   )
   if ((data.partial !== undefined && data.partial !== false) || !Array.isArray(data.results))
     throw new Error('Context.dev returned incomplete or invalid search results')
-  return data.results.slice(0, maxResults).flatMap((value): WebSearchResult[] => {
-    if (!value || typeof value !== 'object')
-      throw new Error('Context.dev returned an invalid search result')
-    const row = value as {
-      url?: unknown
-      title?: unknown
-      highlights?: unknown
-      description?: unknown
-    }
-    if (typeof row.url !== 'string' || !isReadableUrl(row.url) || typeof row.title !== 'string')
-      throw new Error('Context.dev returned an invalid source URL or title')
-    let content = ''
-    if (row.highlights != null) {
-      const highlights = row.highlights as { code?: unknown; highlights?: unknown }
-      if (
-        typeof highlights.code !== 'string' ||
-        ![
-          'SUCCESS',
-          'NOT_REQUESTED',
-          'TIMEOUT',
-          'CONTENT_TOO_LARGE',
-          'WEBSITE_ACCESS_ERROR',
-          'WEBSITE_BLOCKED',
-          'ERROR',
-        ].includes(highlights.code)
-      )
-        throw new Error('Context.dev returned invalid Highlights')
-      if (highlights.code === 'SUCCESS') {
-        const passages = highlights.highlights
-        if (!Array.isArray(passages) || passages.some((text) => typeof text !== 'string'))
-          throw new Error('Context.dev returned invalid Highlights')
-        content = passages.join('\n').trim()
+  return data.results
+    .flatMap<WebSearchResult>((value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+      const row = value as {
+        url?: unknown
+        title?: unknown
+        highlights?: { code?: unknown; highlights?: unknown } | null
+        description?: unknown
       }
-    }
-    if (!content) {
-      if (row.description != null && typeof row.description !== 'string')
-        throw new Error('Context.dev returned an invalid search description')
-      if (!row.description) return []
-      content = `[Highlights unavailable; search description only.] ${row.description}`
-    }
-    return [{ url: row.url, title: row.title, content, sourceType: 'search-result' }]
-  })
+      if (typeof row.url !== 'string' || !isReadableUrl(row.url)) return []
+      const passages = row.highlights?.code === 'SUCCESS' ? row.highlights.highlights : undefined
+      const highlights =
+        Array.isArray(passages) && passages.every((text) => typeof text === 'string')
+          ? passages.join('\n').trim()
+          : ''
+      const content =
+        highlights || (typeof row.description === 'string' ? row.description.trim() : '')
+      if (!content) return []
+      return [
+        {
+          url: row.url,
+          title: typeof row.title === 'string' ? row.title : undefined,
+          content,
+          sourceType: 'search-result',
+        },
+      ]
+    })
+    .slice(0, maxResults)
 }
 
 export function createContextReadSource(config: WebSearchConfig): ReadSourceFunction {
@@ -184,8 +175,7 @@ export function createContextReadSource(config: WebSearchConfig): ReadSourceFunc
       !markdown.data.trim()
     )
       return undefined
-    if (typeof data.url !== 'string' || !isReadableUrl(data.url))
-      throw new Error('Context.dev returned an invalid page URL')
-    return { url, finalUrl: data.url, content: markdown.data, sourceType: 'page' }
+    const finalUrl = typeof data.url === 'string' && isReadableUrl(data.url) ? data.url : url
+    return { url, finalUrl, content: markdown.data, sourceType: 'page' }
   }
 }

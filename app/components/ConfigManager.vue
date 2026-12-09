@@ -187,14 +187,17 @@
       link: 'https://fastcrw.com',
       supportsCustomApiBase: true,
     },
-    {
-      label: 'Context.dev',
-      value: 'context',
-      help: 'settings.webSearch.providers.context.help',
-      // Only kept for easy reference in i18n Ally
-      _help: t('settings.webSearch.providers.context.help'),
-      link: 'https://context.dev',
-    },
+    ...(isServerMode.value
+      ? [
+          {
+            label: 'Context.dev',
+            value: 'context' as const,
+            help: 'settings.webSearch.providers.context.help',
+            _help: t('settings.webSearch.providers.context.help'),
+            link: 'https://context.dev',
+          },
+        ]
+      : []),
     {
       label: 'Google PSE',
       value: 'google-pse',
