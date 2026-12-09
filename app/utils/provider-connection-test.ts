@@ -157,6 +157,12 @@ export async function testSearchConnection(
         headers: { 'X-Api-Key': key, Accept: 'application/json' },
       })
     }
+    case 'upapi':
+      if (!key) return fail('missingFields')
+      return run(
+        'https://api.upapi.io/web-search.post',
+        post({ maxResults: 1 }, { 'X-Api-Key': key }),
+      )
     case 'keenable':
       return run(
         `${KEENABLE_API_BASE}/search${key ? '' : '/public'}`,

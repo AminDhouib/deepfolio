@@ -252,6 +252,14 @@
       _help: t('settings.webSearch.providers.tinyfish.help'),
       link: 'https://agent.tinyfish.ai/api-keys',
     },
+    {
+      label: 'upAPI',
+      value: 'upapi',
+      help: 'settings.webSearch.providers.upapi.help',
+      // Only kept for easy reference in i18n Ally
+      _help: t('settings.webSearch.providers.upapi.help'),
+      link: 'https://upapi.io',
+    },
   ])
   const tavilySearchTopicOptions = ['general', 'news', 'finance']
   const selectedAiProvider = computed(() =>

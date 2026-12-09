@@ -333,3 +333,36 @@ it('shares TinyFish key rotation across search and page reading and cools keys o
     rmSync(cacheRoot, { recursive: true, force: true })
   }
 })
+
+it('rotates configured upAPI keys and stops once every key is disabled', async () => {
+  const previous = globalThis.fetch
+  const previousCwd = process.cwd()
+  const cacheRoot = mkdtempSync(path.join(tmpdir(), 'upapi-keypool-test-'))
+  const keys: (string | null)[] = []
+  let fail = false
+  globalThis.fetch = async (input, init) => {
+    assert.equal(new URL(String(input)).hostname, 'api.upapi.io')
+    keys.push(new Headers(init?.headers).get('X-Api-Key'))
+    return fail
+      ? Response.json({ error: { message: 'Invalid API key' } }, { status: 401 })
+      : Response.json({ results: [] })
+  }
+  process.chdir(cacheRoot)
+  try {
+    const search = createServerWebSearch(config('test-key-one, test-key-two', 'upapi'))
+    await search('Nuxt', {})
+    await search('Nuxt', {})
+    assert.deepEqual(keys, ['test-key-one', 'test-key-two'])
+    fail = true
+    for (let index = 0; index < 10; index++) {
+      await assert.rejects(() => search('Nuxt', {}), /Invalid API key/)
+    }
+    const requestCount = keys.length
+    await assert.rejects(() => search('Nuxt', {}), /No active upAPI API keys available/)
+    assert.equal(keys.length, requestCount)
+  } finally {
+    globalThis.fetch = previous
+    process.chdir(previousCwd)
+    rmSync(cacheRoot, { recursive: true, force: true })
+  }
+})

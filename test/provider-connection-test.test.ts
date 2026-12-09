@@ -110,6 +110,12 @@ describe('search connection test', () => {
       auth: ['x-api-key', 'key'],
     },
     {
+      config: { provider: 'upapi', apiKey: 'key' },
+      url: 'https://api.upapi.io/web-search.post',
+      auth: ['x-api-key', 'key'],
+      body: { maxResults: 1 },
+    },
+    {
       config: { provider: 'keenable', apiKey: 'key' },
       url: 'https://api.keenable.ai/v1/search',
       auth: ['x-api-key', 'key'],
@@ -153,6 +159,7 @@ describe('search connection test', () => {
     for (const [config, code] of [
       [{ provider: 'parallel' }, 'unsupported'],
       [{ provider: 'exa', apiKey: 'key' }, 'unsupported'],
+      [{ provider: 'upapi' }, 'missingFields'],
       [{ provider: 'google-pse', apiKey: 'key', googlePseId: ' ' }, 'missingFields'],
       [{ provider: 'crw', apiBase: '//not-absolute.example' }, 'invalidBase'],
     ] as const) {

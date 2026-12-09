@@ -147,6 +147,7 @@ const pooledProviders = {
   keenable: 'Keenable',
   exa: 'Exa',
   tinyfish: 'TinyFish',
+  upapi: 'upAPI',
 } as const
 
 const fixedReadEndpoints: Partial<Record<ConfigWebSearchProvider, string>> = {

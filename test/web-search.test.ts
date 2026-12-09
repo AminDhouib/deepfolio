@@ -436,6 +436,7 @@ it(
       'exa',
       'keenable',
       'tinyfish',
+      'upapi',
     ] as const) {
       for (const phase of ['headers', 'body', 'caller'] as const) {
         // Axios resolves only after the whole body, so its adapter represents both phases.
@@ -1383,5 +1384,100 @@ describe('tinyfish provider', () => {
     await assert.rejects(search, { name: 'AbortError' })
     await assert.rejects(read, { name: 'AbortError' })
     assert.equal(pending.mock.callCount(), 2)
+  })
+})
+
+describe('upapi provider', () => {
+  it('maps the time range to timeLimit and flags what the operation cannot filter', () => {
+    const filters = buildSearchFilters('upapi', {
+      timeRange: 'week',
+      includeDomains: ['example.com'],
+    })
+    assert.deepEqual(filters.upapi, { timeLimit: 'w' })
+    assert.deepEqual(filters.limitations, [])
+    const unsupported = buildSearchFilters('upapi', {
+      intent: 'news',
+      lang: 'zh',
+      startDate: '2024-01-01',
+      endDate: '2024-02-01',
+    })
+    assert.deepEqual(unsupported.upapi, {})
+    assert.deepEqual(unsupported.limitations, ['news', 'time', 'language'])
+  })
+
+  it('posts the query with the key header, a site clause for domains and the result cap', async () => {
+    let requestedUrl: URL | undefined
+    let requestedInit: RequestInit | undefined
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requestedUrl = new URL(String(input))
+      requestedInit = init
+      return Response.json({
+        success: true,
+        results: Array.from({ length: 6 }, (_, index) => ({
+          position: index + 1,
+          url: `https://example.com/${index}`,
+          title: `Result ${index}`,
+          domain: 'example.com',
+          snippet: `Snippet ${index}`,
+        })),
+      })
+    }
+    const results = await searchWeb({ provider: 'upapi', apiKey: 'test-only', fetch }, 'nuxt', {
+      includeDomains: ['nuxt.com', 'github.com'],
+      timeRange: 'month',
+      maxResults: 4,
+    })
+    assert.equal(requestedUrl?.hostname, 'api.upapi.io')
+    assert.equal(requestedUrl?.pathname, '/web-search.post')
+    assert.equal(requestedInit?.method, 'POST')
+    assert.equal(new Headers(requestedInit?.headers).get('X-Api-Key'), 'test-only')
+    assert.deepEqual(JSON.parse(String(requestedInit?.body)), {
+      query: 'nuxt (site:nuxt.com OR site:github.com)',
+      maxResults: 4,
+      timeLimit: 'm',
+    })
+    assert.equal(results.length, 4)
+    assert.deepEqual(results[0], {
+      content: 'Snippet 0',
+      sourceType: 'search-result',
+      url: 'https://example.com/0',
+      title: 'Result 0',
+    })
+  })
+
+  it('requires a key, drops items without url or snippet, and surfaces API errors', async () => {
+    await assert.rejects(() => searchWeb({ provider: 'upapi' }, 'query'), /upAPI API key not set/)
+
+    const empty: typeof globalThis.fetch = async () =>
+      Response.json({
+        results: [
+          { title: 'No url', snippet: 'orphan' },
+          { url: 'https://example.com/empty', title: 'No text' },
+        ],
+      })
+    assert.deepEqual(await searchWeb({ provider: 'upapi', apiKey: 'k', fetch: empty }, 'query'), [])
+
+    const unauthorized: typeof globalThis.fetch = async () =>
+      Response.json({ error: { code: 'UNAUTHORIZED', message: 'Invalid API key' } }, { status: 401 })
+    await assert.rejects(
+      () => searchWeb({ provider: 'upapi', apiKey: 'k', fetch: unauthorized }, 'query'),
+      (error: Error) => {
+        assert.match(error.message, /upAPI Error: Invalid API key/)
+        assert.equal((error.cause as { status?: number }).status, 401)
+        return true
+      },
+    )
+
+    // A busy upstream answers 503 with Retry-After; the status is kept for the key pool.
+    const busy: typeof globalThis.fetch = async () =>
+      new Response('Service unavailable', { status: 503, headers: { 'Retry-After': '5' } })
+    await assert.rejects(
+      () => searchWeb({ provider: 'upapi', apiKey: 'k', fetch: busy }, 'query'),
+      (error: Error) => {
+        assert.match(error.message, /upAPI Error: HTTP 503/)
+        assert.equal((error.cause as { status?: number }).status, 503)
+        return true
+      },
+    )
   })
 })

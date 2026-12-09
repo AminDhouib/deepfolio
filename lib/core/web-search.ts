@@ -54,7 +54,7 @@ export type WebSearchConfig = {
   tavilySearchTopic?: 'general' | 'news' | 'finance'
   /**
    * Custom fetch implementation (server-only). Used to route Google PSE /
-   * You.com / Serply / Keenable / Exa / TinyFish requests through an outbound proxy. The Axios
+   * You.com / Serply / Keenable / Exa / TinyFish / upAPI requests through an outbound proxy. The Axios
    * paths for Tavily and Firecrawl use `HTTP(S)_PROXY` instead. Never set in the browser.
    */
   fetch?: typeof fetch
@@ -66,6 +66,7 @@ export const TAVILY_API_BASE = 'https://api.tavily.com'
 const YOUCOM_KEYLESS_SEARCH_URL = 'https://api.you.com/v1/agents/search'
 const YOUCOM_KEYED_SEARCH_URL = 'https://ydc-index.io/v1/search'
 const SERPLY_SEARCH_URL = 'https://api.serply.io/v1/search'
+const UPAPI_SEARCH_URL = 'https://api.upapi.io/web-search.post'
 
 /** Single item from the You.com search API `results.web` / `results.news` arrays. */
 interface YoucomSearchResult {
@@ -88,6 +89,13 @@ interface SerplySearchResult {
     /** Present on news results, e.g. `2 days ago`. */
     published_time?: string
   }
+}
+
+/** Single item from the upAPI `web-search.post` response `results` array. */
+interface UpapiSearchResult {
+  url?: string
+  title?: string
+  snippet?: string
 }
 
 type TavilySearchResult = Pick<
@@ -192,6 +200,24 @@ export function buildSearchFilters(provider: ConfigWebSearchProvider, options: W
       serply,
       // Explicit publication-date windows (cdr) are not applied reliably.
       limitations: hasDates ? ['time' as const] : [],
+    }
+  }
+  if (provider === 'upapi') {
+    // The operation takes a coarse `timeLimit` and a region, not a language or
+    // a publication-date window. Domains are handled by the adapter with a
+    // `site:` clause in the query.
+    const upapi: Record<string, string> = {}
+    if (time && !hasDates) upapi.timeLimit = { day: 'd', week: 'w', month: 'm', year: 'y' }[time]
+    return {
+      google: {},
+      firecrawl: {},
+      tavily: {},
+      upapi,
+      limitations: [
+        ...(options.intent === 'news' ? ['news' as const] : []),
+        ...(hasDates ? ['time' as const] : []),
+        ...(options.lang ? ['language' as const] : []),
+      ],
     }
   }
   if (provider === 'keenable') {
@@ -566,6 +592,74 @@ async function searchWithSerply(
   }
 }
 
+async function searchWithUpapi(
+  config: WebSearchConfig,
+  query: string,
+  options: WebSearchOptions,
+): Promise<WebSearchResult[]> {
+  const apiKey = config.apiKey
+  if (!apiKey) {
+    throw new Error('upAPI API key not set')
+  }
+
+  // Ref: https://upapi.io/apis/search/web-search
+  const maxResults = options.maxResults ?? 5
+  const domains = options.includeDomains ?? []
+  const siteClause = domains.map((d) => `site:${d}`).join(' OR ')
+  const q = siteClause ? `${query} ${domains.length > 1 ? `(${siteClause})` : siteClause}` : query
+  const body = {
+    query: q,
+    maxResults,
+    ...buildSearchFilters('upapi', options).upapi,
+  }
+  const signal = createSearchRequestSignal(options.signal)
+
+  try {
+    const doFetch = config.fetch ?? fetch
+    const response = await abortable(
+      doFetch(UPAPI_SEARCH_URL, {
+        method: 'POST',
+        headers: {
+          'X-Api-Key': apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal,
+      }),
+      signal,
+    )
+    const data = (await readSearchJson(response, signal)) as {
+      results?: UpapiSearchResult[]
+      error?: { message?: string }
+    }
+
+    if (!response.ok) {
+      throw httpError(data.error?.message || `HTTP ${response.status}`, response.status)
+    }
+
+    return (data.results ?? [])
+      .flatMap((r): WebSearchResult[] => {
+        if (!r.url || !r.snippet) return []
+        return [
+          {
+            content: r.snippet,
+            sourceType: 'search-result' as const,
+            url: r.url,
+            ...(r.title ? { title: r.title } : {}),
+          },
+        ]
+      })
+      .slice(0, maxResults)
+  } catch (error: unknown) {
+    throwIfAborted(signal)
+    if (isAbortError(error)) throw error
+    console.error('upAPI search failed:', error)
+    const message = error instanceof Error ? error.message : 'Unknown error'
+    throw new Error(`upAPI Error: ${message}`, { cause: error })
+  }
+}
+
 /** Run a single web search with the given provider config. */
 export async function searchWeb(
   config: WebSearchConfig,
@@ -595,6 +689,8 @@ export async function searchWeb(
       return searchWithExa(config, query, options)
     case 'tinyfish':
       return searchWithTinyFish(config, query, options)
+    case 'upapi':
+      return searchWithUpapi(config, query, options)
     case 'tavily':
     default:
       return searchWithTavily(config, query, options)

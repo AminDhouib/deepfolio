@@ -20,6 +20,7 @@ export type ConfigWebSearchProvider =
   | 'exa'
   | 'webrouter'
   | 'tinyfish'
+  | 'upapi'
 
 export type AiReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
