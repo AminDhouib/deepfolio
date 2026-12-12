@@ -172,17 +172,21 @@ Parallel is available only in Server Mode, including follow-ups. Static deployme
 
 ### WebRouter (Server Mode only)
 
-[WebRouter](https://github.com/Nimbleway/webrouter) is an open-source Python library that routes search and page reading to a backend it holds a key for, and works with no keys through its keyless backends. DeepFolio connects to a WebRouter MCP server you run, over Streamable HTTP. Start one next to DeepFolio (requires [uv](https://docs.astral.sh/uv/)):
+[WebRouter](https://github.com/Nimbleway/webrouter) provides search and page reading through an MCP server you run over Streamable HTTP. For a keyless trial on the same host as DeepFolio, install [uv](https://docs.astral.sh/uv/) and start WebRouter with an empty home and working directory. This keeps inherited credentials and local or remembered `.env` files out of the trial.
 
 ```bash
-uvx --from "webrouter[mcp]" web-router-mcp --transport http
+webrouter_home=$(mktemp -d) && (
+  cd "$webrouter_home" &&
+  env -i HOME="$webrouter_home" PATH="$PATH" uvx --from "webrouter[mcp]" web-router-mcp --transport http
+)
 ```
 
-Then set these variables in your server deployment:
+Set these variables in your DeepFolio server deployment. Clear the sample search key if you copied `.env.example`. Keep your AI provider configured as usual for research.
 
 ```bash
 NUXT_PUBLIC_SERVER_MODE=true
 NUXT_PUBLIC_WEB_SEARCH_PROVIDER=webrouter
+NUXT_WEB_SEARCH_API_KEY=
 # Optional; this is the default
 NUXT_WEB_SEARCH_API_BASE=http://127.0.0.1:8000/mcp
 ```
