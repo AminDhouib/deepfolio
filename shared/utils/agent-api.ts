@@ -380,6 +380,14 @@ export const agentTurnRequestSchema = z.strictObject({
     canAskUser: z.boolean(),
     canUpdatePlan: z.boolean(),
   }),
+  budgetPolicy: z
+    .strictObject({
+      mode: z.enum(['auto', 'fixed']),
+      canExpand: z.boolean(),
+      maxSearchesCeiling: budgetCount,
+      maxReadsCeiling: budgetCount,
+    })
+    .optional(),
   language,
   searchLanguage: searchLanguageSchema.optional(),
   searchProvider: searchProviderSchema.optional(),

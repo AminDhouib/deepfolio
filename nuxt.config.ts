@@ -35,12 +35,19 @@ export default defineNuxtConfig({
       googlePseId: process.env.NUXT_PUBLIC_GOOGLE_PSE_ID,
       agentTurnTimeoutMs: positiveInteger(
         process.env.NUXT_PUBLIC_AGENT_TURN_TIMEOUT_MS,
-        positiveInteger(process.env.NUXT_PUBLIC_RESEARCH_FEEDBACK_TIMEOUT_MS, 120_000),
+        positiveInteger(process.env.NUXT_PUBLIC_RESEARCH_FEEDBACK_TIMEOUT_MS, 300_000),
       ),
       agentToolTimeoutMs: positiveInteger(
         process.env.NUXT_PUBLIC_AGENT_TOOL_TIMEOUT_MS,
-        positiveInteger(process.env.NUXT_PUBLIC_RESEARCH_RESEARCH_TIMEOUT_MS, 300_000),
+        positiveInteger(process.env.NUXT_PUBLIC_RESEARCH_RESEARCH_TIMEOUT_MS, 600_000),
       ),
+      agentReportTimeoutMs: positiveInteger(
+        process.env.NUXT_PUBLIC_AGENT_REPORT_TIMEOUT_MS,
+        process.env.NUXT_PUBLIC_AGENT_TOOL_TIMEOUT_MS
+          ? positiveInteger(process.env.NUXT_PUBLIC_AGENT_TOOL_TIMEOUT_MS, 900_000)
+          : 900_000,
+      ),
+      agentIdleTimeoutMs: positiveInteger(process.env.NUXT_PUBLIC_AGENT_IDLE_TIMEOUT_MS, 180_000),
     },
     // Private server-only configuration
     aiApiKey: process.env.NUXT_AI_API_KEY,

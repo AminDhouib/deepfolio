@@ -572,6 +572,7 @@
       "budgetLabel": "研究深度",
       "budgetExhausted": "研究预算已用完。",
       "presetBudget": "{maxSearches} 次搜索 · {maxReads} 篇精读",
+      "presetAutoRange": "{minSearches}–{maxSearches} 次搜索 · 动态扩容",
       "presetHints": {
         "auto": "按问题复杂度自动调节深度",
         "quick": "简单事实速查，快速收口",
@@ -602,7 +603,13 @@
       "diffBefore": "修改前",
       "diffAfter": "修改后",
       "diffRemoved": "已删除",
-      "diffNoChanges": "没有块级变化"
+      "diffNoChanges": "没有块级变化",
+      "draftingReasoning": "报告构思",
+      "revisingReasoning": "报告修订",
+      "draftingStatus": "正在构思并撰写报告…",
+      "revisingStatus": "正在思考并修订报告…",
+      "draftInterrupted": "报告生成已中断，已保留下方已生成的草稿内容。",
+      "dismissDraft": "关闭草稿"
     },
     "evidence": {
       "previous": "上一条引用",

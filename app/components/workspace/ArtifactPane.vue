@@ -26,7 +26,10 @@
     reports: ReadonlyArray<ReportVersion>
     activeReportId?: string
     streaming?: boolean
+    patching?: boolean
     streamingMarkdown?: string
+    streamingReasoning?: string
+    draftInterrupted?: boolean
     graph: ResearchGraphSnapshot
     selectedNodeId?: string
     sources: ReadonlyArray<AuditedSourceItem>
@@ -39,6 +42,7 @@
   }>()
   const emit = defineEmits<{
     'select-version': [reportId: string]
+    'dismiss-draft': []
     'open-report': []
     'request-regenerate': []
     'select-node': [nodeId: string | undefined, toolCallId?: string]
@@ -74,8 +78,13 @@
       if (tab === 'graph') graphVisited.value = true
     },
   )
+  const showingDraft = computed(
+    () =>
+      (props.streaming || (props.draftInterrupted && Boolean(props.streamingMarkdown?.trim()))) &&
+      props.streamingMarkdown !== undefined,
+  )
   const citedIndices = computed(() =>
-    props.streaming && props.streamingMarkdown !== undefined
+    showingDraft.value
       ? [...reportByIndex.value.keys()]
       : ((props.reports.find(({ id }) => id === props.activeReportId) ?? props.reports.at(-1))
           ?.citedIndices ?? []),
@@ -180,9 +189,13 @@
       :active-report-id="activeReportId"
       :learnings="learnings"
       :streaming="streaming"
+      :patching="patching"
       :streaming-markdown="streamingMarkdown"
+      :streaming-reasoning="streamingReasoning"
+      :draft-interrupted="draftInterrupted"
       :thread-title="threadTitle"
       @select-version="emit('select-version', $event)"
+      @dismiss-draft="emit('dismiss-draft')"
       @request-regenerate="emit('request-regenerate')"
       @inspect-citation="emit('inspect-citation', $event)"
       @citation-body-ready="onReportBodyReady"

@@ -39,10 +39,22 @@ export const scopeUpdateSchema = searchConstraintsSchema.extend({
   scopeNotesMode: z.enum(['append', 'replace']).optional(),
 })
 
+export const budgetAdjustmentSchema = z
+  .object({
+    targetDepth: z.enum(['quick', 'standard', 'deep', 'extended']).optional(),
+    expand: z.boolean().optional(),
+    reason: z.string().trim().min(1).max(300),
+  })
+  .refine(
+    (data) => Boolean(data.targetDepth || data.expand),
+    'Specify targetDepth or set expand to true.',
+  )
+
 export const updatePlanInputSchema = z.object({
   goal: z.string().trim().min(1).max(500).optional(),
   steps: z.array(planStepSchema).min(1).max(12),
   scopeUpdate: scopeUpdateSchema.optional(),
+  budgetAdjustment: budgetAdjustmentSchema.optional(),
 })
 
 export const clarificationQuestionSchema = z.object({
@@ -123,7 +135,7 @@ const definitions = {
   update_plan: {
     capability: 'canUpdatePlan',
     description:
-      'Update the research plan and optionally apply the latest user scope constraints. When an entity needs verification, run a focused research_search first and wait for the result before calling this tool in a later batch.',
+      'Update the research plan, optionally apply user scope constraints, or adjust research depth/budget in auto mode via budgetAdjustment when a topic proves more complex than initially expected. When an entity needs verification, run a focused research_search first and wait for the result before calling this tool in a later batch.',
   },
   ask_user: {
     capability: 'canAskUser',

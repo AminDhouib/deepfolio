@@ -690,6 +690,7 @@ it('splits single-tool HTTP read quotas and preserves a timed-out read without a
     undefined,
     undefined,
     { mode: 'server' },
+    { onStateChange() {}, async onCheckpoint() {} },
   )
   await controller.sendMessage('Start')
 
@@ -1559,4 +1560,311 @@ it('preserves discovered sources, exposes source previews, and allows retrying a
   // The second turn received the discovered source in its unread blackboard pool so it could read or pivot.
   assert.ok(requests[1]?.blackboard.discoveredSources.some(({ url }) => url === discovered.url))
   assert.equal(requests[1]?.blackboard.executedTasks[0]?.status, 'error')
+})
+
+it('attaches structured timeout guidance when write_report times out', async () => {
+  const initial = makeThread(2, 2)
+  initial.blackboard.learnings.push({
+    url: 'https://example.com/a',
+    learning: 'Verified fact.',
+    sourceNodeId: '0',
+    evidence: {
+      excerpt: 'Verified fact.',
+      retrievedAt: createdAt,
+      sourceType: 'search-result',
+    },
+  })
+  const { controller } = setup(
+    initial,
+    [
+      [complete([call('rep1', 'write_report', { title: 'Test report' })])],
+      [complete([], 'Delivered concise summary directly in chat.')],
+    ],
+    async function* (req) {
+      assert.equal(req.toolName, 'write_report')
+      yield { type: 'report_reasoning', delta: 'Planning sections...' }
+      throw new DOMException('The agent operation timed out.', 'TimeoutError')
+    },
+  )
+  await controller.sendMessage('Write report')
+  const thread = controller.getThread()
+  assert.equal(thread.status, 'completed')
+  const toolPart = thread.messages
+    .find((m) => m.role === 'assistant')
+    ?.parts.find((p) => p.type === 'tool_call' && p.callId === 'rep1')
+  assert.equal(toolPart?.type, 'tool_call')
+  assert.equal(toolPart.status, 'error')
+  assert.equal(toolPart.outputSummary?.toolResultPayload?.code, 'timeout')
+  assert.match(String(toolPart.outputSummary?.toolResultPayload?.guidance), /Do not immediately repeat/)
+})
+
+it('calibrates depth and expands budget dynamically in auto mode while respecting fixed presets', async () => {
+  const autoThread = makeThread(10, 8)
+  autoThread.settings.preset = 'auto'
+  const { controller, requests } = setup(
+    autoThread,
+    [
+      [
+        complete([
+          call('p1', 'update_plan', {
+            goal: 'Deep comparison',
+            steps: [{ id: 's1', title: 'Compare options', status: 'in_progress' }],
+            budgetAdjustment: { targetDepth: 'deep', reason: 'Multi-region comparison' },
+          }),
+        ]),
+      ],
+      [
+        complete([
+          call('p2', 'update_plan', {
+            goal: 'Deep comparison',
+            steps: [{ id: 's1', title: 'Compare options', status: 'in_progress' }],
+            budgetAdjustment: { expand: true, reason: 'More tradeoffs discovered' },
+          }),
+          search('s1', 'expanded query'),
+        ]),
+      ],
+      [complete([], 'Finished adaptive research.')],
+    ],
+    async function* (req) {
+      assert.equal(req.toolName, 'research_search')
+      yield workerOutcome(req)
+    },
+  )
+  await controller.sendMessage('Compare complex options')
+  const done = controller.getThread()
+  assert.equal(done.status, 'completed')
+  assert.equal(requests[0]?.budgetPolicy?.mode, 'auto')
+  assert.equal(requests[0]?.budgetPolicy?.canExpand, true)
+  assert.equal(requests[1]?.blackboard.budget.maxSearches, 16)
+  assert.equal(done.blackboard.budget.maxSearches, 22)
+  assert.equal(done.settings.maxSearches, 22)
+  assert.equal(done.blackboard.budget.usedSearches, 1)
+
+  const fixedThread = makeThread(4, 4)
+  fixedThread.settings.preset = 'quick'
+  const fixedRun = setup(fixedThread, [
+    [
+      complete([
+        call('p1', 'update_plan', {
+          goal: 'Quick check',
+          steps: [{ id: 's1', title: 'Check', status: 'in_progress' }],
+          budgetAdjustment: { expand: true, reason: 'Try expanding' },
+        }),
+      ]),
+    ],
+    [complete([], 'Stayed within fixed budget.')],
+  ])
+  await fixedRun.controller.sendMessage('Quick check')
+  const fixedDone = fixedRun.controller.getThread()
+  assert.equal(fixedDone.blackboard.budget.maxSearches, 4)
+  const planPart = fixedDone.messages
+    .find((m) => m.role === 'assistant')
+    ?.parts.find((p) => p.type === 'tool_call' && p.callId === 'p1')
+  assert.equal(planPart?.type, 'tool_call')
+  assert.equal(planPart.outputSummary?.toolResultPayload?.budgetAdjusted, false)
+})
+
+it('compensates transient errored zero-evidence searches in auto mode with a per-run cap and excludes auth/rate-limit errors', async () => {
+  const autoThread = makeThread(10, 8)
+  autoThread.settings.preset = 'auto'
+  const { controller } = setup(
+    autoThread,
+    [
+      [
+        complete([
+          search('s1', 'transient timeout 1'),
+          search('s2', 'transient timeout 2'),
+          search('s3', 'transient timeout 3'),
+        ]),
+      ],
+      [
+        complete([
+          search('s4', 'transient timeout 4'),
+          search('s5', 'transient timeout 5'),
+          search('s6', 'auth failure'),
+          search('s7', 'rate limit failure'),
+        ]),
+      ],
+      [complete([], 'Handled errors.')],
+    ],
+    async function* (req) {
+      assert.equal(req.toolName, 'research_search')
+      if (req.input.plan.query === 'auth failure' || req.input.plan.query === 'rate limit failure') {
+        yield {
+          type: 'worker_complete',
+          nodeId: req.input.nodeId,
+          outcome: {
+            nodeId: req.input.nodeId,
+            status: 'error',
+            error: req.input.plan.query === 'auth failure' ? 'Invalid API key' : 'Rate limited',
+            searchFailureReason:
+              req.input.plan.query === 'auth failure' ? 'authentication' : 'rate_limit',
+            query: req.input.plan.query,
+            researchGoal: req.input.plan.researchGoal,
+            plan: req.input.plan,
+            attemptedSearches: [req.input.plan],
+            discoveredSources: [],
+            readUrlsAttempted: [],
+            learnings: [],
+            extractedSourceHashes: {},
+            limitations: [],
+          },
+        }
+        return
+      }
+      throw new DOMException('Evidence extraction timed out.', 'TimeoutError')
+    },
+  )
+  await controller.sendMessage('Investigate')
+  const done = controller.getThread()
+  assert.equal(done.blackboard.budget.usedSearches, 7)
+  // Capped at maxFailedSearchCompensations (4), so 5 transient + 2 permanent failures add only +4.
+  assert.equal(done.blackboard.budget.maxSearches, 14)
+  assert.equal(done.settings.maxSearches, 14)
+
+  const permanentOnlyThread = makeThread(10, 8)
+  permanentOnlyThread.settings.preset = 'auto'
+  const permanentRun = setup(
+    permanentOnlyThread,
+    [[complete([search('s1', 'bad auth'), search('s2', 'quota exhausted')])], [complete([], 'Done.')]],
+    async function* (req) {
+      assert.equal(req.toolName, 'research_search')
+      yield {
+        type: 'worker_complete',
+        nodeId: req.input.nodeId,
+        outcome: {
+          nodeId: req.input.nodeId,
+          status: 'error',
+          error: 'Denied',
+          searchFailureReason: req.input.plan.query === 'bad auth' ? 'authentication' : 'rate_limit',
+          query: req.input.plan.query,
+          researchGoal: req.input.plan.researchGoal,
+          plan: req.input.plan,
+          attemptedSearches: [req.input.plan],
+          discoveredSources: [],
+          readUrlsAttempted: [],
+          learnings: [],
+          extractedSourceHashes: {},
+          limitations: [],
+        },
+      }
+    },
+  )
+  await permanentRun.controller.sendMessage('Check permanent errors')
+  assert.equal(permanentRun.controller.getThread().blackboard.budget.maxSearches, 10)
+})
+
+it('handles initial quick shrink, avoids targetDepth+expand double expansion, and enforces maxEscalationsPerRun', async () => {
+  const shrinkThread = makeThread(10, 8)
+  shrinkThread.settings.preset = 'auto'
+  const shrinkRun = setup(shrinkThread, [
+    [
+      complete([
+        call('p-shrink', 'update_plan', {
+          goal: 'Simple lookup',
+          steps: [{ id: 's1', title: 'Look up fact', status: 'in_progress' }],
+          budgetAdjustment: { targetDepth: 'quick', reason: 'Straightforward fact lookup' },
+        }),
+      ]),
+    ],
+    // targetDepth higher than current + expand: true should land on deep (16/12), not 22/16.
+    [
+      complete([
+        call('p-combo', 'update_plan', {
+          goal: 'Actually deeper',
+          steps: [{ id: 's1', title: 'Compare', status: 'in_progress' }],
+          budgetAdjustment: { targetDepth: 'deep', expand: true, reason: 'Needs deeper pass' },
+        }),
+      ]),
+    ],
+    [
+      complete([
+        call('p-e2', 'update_plan', {
+          goal: 'Expand 2',
+          steps: [{ id: 's1', title: 'Compare', status: 'in_progress' }],
+          budgetAdjustment: { expand: true, reason: 'More gaps' },
+        }),
+      ]),
+    ],
+    [
+      complete([
+        call('p-e3', 'update_plan', {
+          goal: 'Expand 3',
+          steps: [{ id: 's1', title: 'Compare', status: 'in_progress' }],
+          budgetAdjustment: { expand: true, reason: 'Hit ceiling' },
+        }),
+      ]),
+    ],
+    [
+      complete([
+        call('p-e4', 'update_plan', {
+          goal: 'Expand 4',
+          steps: [{ id: 's1', title: 'Compare', status: 'in_progress' }],
+          budgetAdjustment: { expand: true, reason: 'Should be rejected' },
+        }),
+      ]),
+    ],
+    [complete([], 'Done.')],
+  ])
+  await shrinkRun.controller.sendMessage('Test auto transitions')
+  const done = shrinkRun.controller.getThread()
+  const toolPayloads = done.messages
+    .filter((m) => m.role === 'assistant')
+    .flatMap((m) => m.parts)
+    .filter((p) => p.type === 'tool_call')
+    .map((p) => [p.callId, p.outputSummary?.toolResultPayload])
+  const byId = new Map(toolPayloads)
+  assert.deepEqual(byId.get('p-shrink')?.budget, {
+    maxSearches: 4,
+    usedSearches: 0,
+    maxReads: 4,
+    usedReads: 0,
+  })
+  assert.deepEqual(byId.get('p-combo')?.budget, {
+    maxSearches: 16,
+    usedSearches: 0,
+    maxReads: 12,
+    usedReads: 0,
+  })
+  assert.deepEqual(byId.get('p-e2')?.budget, {
+    maxSearches: 22,
+    usedSearches: 0,
+    maxReads: 16,
+    usedReads: 0,
+  })
+  assert.deepEqual(byId.get('p-e3')?.budget, {
+    maxSearches: 24,
+    usedSearches: 0,
+    maxReads: 16,
+    usedReads: 0,
+  })
+  assert.equal(byId.get('p-e4')?.budgetAdjusted, false)
+})
+
+it('locks server mode model redaction even if onRunMeta reports client mode', async () => {
+  const initial = makeThread(4, 4)
+  const { controller } = setup(
+    initial,
+    [
+      async function* (req) {
+        req.onRunMeta?.({
+          mode: 'client',
+          aiProvider: 'openai-compatible',
+          aiModel: 'private-unlisted-model',
+          extractorModel: 'deepseek-chat',
+        })
+        yield complete([], 'Server reply.')
+      },
+    ],
+    undefined,
+    undefined,
+    undefined,
+    { mode: 'server' },
+  )
+  await controller.sendMessage('Hello')
+  const done = controller.getThread()
+  assert.equal(done.status, 'completed')
+  assert.equal(done.runMeta?.mode, 'server')
+  assert.equal(done.runMeta?.aiModel, undefined)
+  assert.equal(done.runMeta?.extractorModel, 'deepseek-chat')
 })

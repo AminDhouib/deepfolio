@@ -105,21 +105,37 @@ export function publicAgentModelId(model: string | undefined) {
   return model && publicModelIds.has(model) ? model : undefined
 }
 
+function clientAgentModelId(model: string | undefined, apiKey?: string) {
+  const trimmed = model?.trim()
+  const trimmedKey = apiKey?.trim()
+  if (!trimmed || (trimmedKey && trimmed === trimmedKey)) return undefined
+  return trimmed.slice(0, 128)
+}
+
 export function publicAgentRunMeta(
   mode: 'server' | 'client',
   config: ConfigAi,
   searchProvider: ThreadRunMeta['searchProvider'],
   searchLanguage?: string,
 ): ThreadRunMeta {
+  const trimmedKey = config.apiKey?.trim()
+  const aiModel =
+    mode === 'client'
+      ? clientAgentModelId(config.model, config.apiKey)
+      : config.model?.trim() !== trimmedKey
+        ? publicAgentModelId(config.model)
+        : undefined
   const extractorModel =
-    config.extractorModel && config.extractorModel !== config.apiKey
-      ? publicAgentModelId(config.extractorModel)
-      : undefined
+    mode === 'client'
+      ? clientAgentModelId(config.extractorModel, config.apiKey)
+      : config.extractorModel && config.extractorModel.trim() !== trimmedKey
+        ? publicAgentModelId(config.extractorModel)
+        : undefined
   const reasoningEffort = parseAiReasoningEffort(config.reasoningEffort)
   return {
     mode,
     aiProvider: isSupportedAiProvider(config.provider) ? config.provider : undefined,
-    aiModel: config.model !== config.apiKey ? publicAgentModelId(config.model) : undefined,
+    ...(aiModel && { aiModel }),
     ...(extractorModel && { extractorModel }),
     apiProtocol: resolveAiProtocol(config),
     ...(reasoningEffort && { reasoningEffort }),

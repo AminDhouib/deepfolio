@@ -572,6 +572,7 @@
       "budgetLabel": "연구 깊이",
       "budgetExhausted": "연구 한도를 모두 사용했습니다.",
       "presetBudget": "검색 {maxSearches} · 읽기 {maxReads}",
+      "presetAutoRange": "검색 {minSearches}–{maxSearches} · 자동 확장",
       "presetHints": {
         "auto": "질문 복잡도에 맞춰 깊이 자동 조절",
         "quick": "간단한 사실 확인에 빠른 답변",
@@ -602,7 +603,13 @@
       "diffBefore": "수정 전",
       "diffAfter": "수정 후",
       "diffRemoved": "삭제됨",
-      "diffNoChanges": "블록 단위 변경 없음"
+      "diffNoChanges": "블록 단위 변경 없음",
+      "draftingReasoning": "보고서 구상",
+      "revisingReasoning": "보고서 수정",
+      "draftingStatus": "보고서를 구상하고 작성하는 중...",
+      "revisingStatus": "보고서를 검토하고 수정하는 중...",
+      "draftInterrupted": "보고서 생성이 중단되었습니다. 지금까지 작성된 초안이 아래에 보존되었습니다.",
+      "dismissDraft": "초안 닫기"
     },
     "evidence": {
       "previous": "이전 인용",

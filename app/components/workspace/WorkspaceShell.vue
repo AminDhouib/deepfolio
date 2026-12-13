@@ -17,7 +17,14 @@
   const { t, availableLocales } = useI18n()
   const toast = useToast()
   const harness = useAgentHarness((title) => toast.add({ title, color: 'warning' }))
-  const { activeThread: thread, auditedSources, streamingReportMarkdown, isRunning } = harness
+  const {
+    activeThread: thread,
+    auditedSources,
+    streamingReportMarkdown,
+    streamingReportReasoning,
+    reportDraftInterrupted,
+    isRunning,
+  } = harness
   const desktop = useMediaQuery('(min-width: 1280px)', { ssrWidth: 1024 })
   const splitView = useMediaQuery('(min-width: 1024px)', { ssrWidth: 1024 })
   const mobile = computed(() => !splitView.value)
@@ -125,8 +132,17 @@
     )
     if (writing?.type === 'tool_call') return writing.callId
   })
-  watch(writingReportCallId, (id) => {
-    if (id) showArtifact('report')
+  const patchingReportCallId = computed(() => {
+    const latest = thread.value?.messages.at(-1)
+    if (!isRunning.value || latest?.role !== 'assistant') return
+    const patching = latest.parts.find(
+      (part) =>
+        part.type === 'tool_call' && part.toolName === 'patch_report' && part.status === 'running',
+    )
+    if (patching?.type === 'tool_call') return patching.callId
+  })
+  watch([writingReportCallId, patchingReportCallId], ([writingId, patchingId]) => {
+    if (writingId || patchingId) showArtifact('report')
   })
 
   function showArtifact(tab: ArtifactTab) {
@@ -169,7 +185,10 @@
   }
 
   function openReport(reportId?: string) {
-    if (thread.value && reportId) void store.setActiveReport(thread.value.id, reportId)
+    if (thread.value && reportId) {
+      harness.dismissReportDraft()
+      void store.setActiveReport(thread.value.id, reportId)
+    }
     showArtifact('report')
   }
 
@@ -445,7 +464,10 @@
           :reports="reports"
           :active-report-id="thread?.activeReportId"
           :streaming="Boolean(writingReportCallId)"
+          :patching="Boolean(patchingReportCallId)"
           :streaming-markdown="streamingReportMarkdown"
+          :streaming-reasoning="streamingReportReasoning"
+          :draft-interrupted="reportDraftInterrupted"
           :graph="graph"
           :selected-node-id="selectedNodeId"
           :sources="auditedSources"
@@ -456,6 +478,7 @@
           v-model:evidence-open="evidenceOpen"
           v-model:selected-evidence-index="evidenceIndex"
           @select-version="openReport"
+          @dismiss-draft="harness.dismissReportDraft()"
           @open-report="showArtifact('report')"
           @request-regenerate="harness.sendOrQueue($t('workspace.report.regeneratePrompt'))"
           @select-node="selectNode"

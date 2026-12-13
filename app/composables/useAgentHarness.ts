@@ -15,6 +15,11 @@ import { createRuntimeId } from '~~/shared/utils/id'
 import { normalizeReadableUrl } from '~~/shared/utils/source-url'
 import { useAccessPassword } from '~/composables/useAccessPassword'
 import { useThreadsStore } from '~/stores/threads'
+import {
+  inferReportDraftKind,
+  reconcileReportDraft,
+  type ReportDraftState,
+} from '~/utils/report-draft'
 import { prepareResumeContext } from '~/utils/thread-migration'
 
 export interface AuditedSourceItem {
@@ -49,6 +54,9 @@ export interface AgentHarness {
   budgetUsage: ComputedRef<BudgetUsage>
   auditedSources: ComputedRef<AuditedSourceItem[]>
   streamingReportMarkdown: ComputedRef<string>
+  streamingReportReasoning: ComputedRef<string>
+  reportDraftInterrupted: ComputedRef<boolean>
+  dismissReportDraft(): void
   sendOrQueue(
     text: string,
     options?: { kind?: Exclude<UserMessageKind, 'clarification'>; onAccepted?: () => void },
@@ -116,7 +124,7 @@ const workspaces = new WeakMap<
   ThreadStore,
   {
     runs: Map<string, RunningThread>
-    reportDrafts: Map<string, { callId: string; markdown: string }>
+    reportDrafts: Map<string, ReportDraftState>
     pendingClarifications: Set<string>
     creation?: Promise<ResearchThread>
   }
@@ -299,6 +307,12 @@ export function useAgentHarness(notifyWarning?: (message: string) => void): Agen
   const streamingReportMarkdown = computed(
     () => reportDrafts.get(store.activeThreadId ?? '')?.markdown ?? '',
   )
+  const streamingReportReasoning = computed(
+    () => reportDrafts.get(store.activeThreadId ?? '')?.reasoning ?? '',
+  )
+  const reportDraftInterrupted = computed(() =>
+    Boolean(reportDrafts.get(store.activeThreadId ?? '')?.interrupted),
+  )
 
   function canRun() {
     if (configStore.isConfigValid) return true
@@ -345,19 +359,25 @@ export function useAgentHarness(notifyWarning?: (message: string) => void): Agen
       | {
           callId: string
           deltas: string[]
+          reasoningDeltas: string[]
           timer: ReturnType<typeof setTimeout>
         }
       | undefined
 
     function flushReport() {
       if (!pendingReport) return
-      const { callId, deltas, timer } = pendingReport
+      const { callId, deltas, reasoningDeltas, timer } = pendingReport
       pendingReport = undefined
       clearTimeout(timer)
+      const currentThread = store.getThread(thread.id) ?? thread
       const previous = reportDrafts.get(thread.id)
+      const sameCall = previous?.callId === callId
       reportDrafts.set(thread.id, {
         callId,
-        markdown: (previous?.callId === callId ? previous.markdown : '') + deltas.join(''),
+        kind: inferReportDraftKind(currentThread, callId, sameCall ? previous.kind : 'write'),
+        markdown: (sameCall ? previous.markdown : '') + deltas.join(''),
+        reasoning: (sameCall ? previous.reasoning : '') + reasoningDeltas.join(''),
+        baseReportCount: sameCall ? previous.baseReportCount : currentThread.reports.length,
       })
     }
 
@@ -368,6 +388,7 @@ export function useAgentHarness(notifyWarning?: (message: string) => void): Agen
         fallbackLocale: locale.value,
         searchLanguage: config.webSearch.searchLanguage,
         searchProvider: capabilities.searchProvider,
+        toolConcurrency: capabilities.concurrencyLimit,
         mode: transport.mode,
         canReadSources: capabilities.canRead,
         contextSize: config.ai.contextSize,
@@ -398,23 +419,24 @@ export function useAgentHarness(notifyWarning?: (message: string) => void): Agen
             true,
           )
           const draft = reportDrafts.get(thread.id)
-          if (
-            draft &&
-            (snapshot.status !== 'running' ||
-              snapshot.reports.some((report) => report.sourceToolCallId === draft.callId))
-          )
-            reportDrafts.delete(thread.id)
+          if (draft) {
+            const nextDraft = reconcileReportDraft(draft, snapshot)
+            if (!nextDraft) reportDrafts.delete(thread.id)
+            else if (nextDraft !== draft) reportDrafts.set(thread.id, nextDraft)
+          }
         },
         onCheckpoint: store.checkpointThread,
         onToolEvent(callId, event) {
-          if (event.type === 'report_delta') {
+          if (event.type === 'report_delta' || event.type === 'report_reasoning') {
             if (pendingReport && pendingReport.callId !== callId) flushReport()
             pendingReport ??= {
               callId,
               deltas: [],
+              reasoningDeltas: [],
               timer: setTimeout(flushReport, REPORT_PUBLISH_INTERVAL_MS),
             }
-            pendingReport.deltas.push(event.delta)
+            if (event.type === 'report_delta') pendingReport.deltas.push(event.delta)
+            else pendingReport.reasoningDeltas.push(event.delta)
           } else if (
             pendingReport?.callId === callId &&
             (event.type === 'report_complete' || event.type === 'worker_error')
@@ -454,7 +476,8 @@ export function useAgentHarness(notifyWarning?: (message: string) => void): Agen
       if (!running.commands) {
         running.flushReport()
         runs.delete(threadId)
-        reportDrafts.delete(threadId)
+        const draft = reportDrafts.get(threadId)
+        if (draft && !draft.interrupted) reportDrafts.delete(threadId)
         store.endThreadRun(threadId)
       }
     }
@@ -660,6 +683,11 @@ export function useAgentHarness(notifyWarning?: (message: string) => void): Agen
     budgetUsage,
     auditedSources,
     streamingReportMarkdown,
+    streamingReportReasoning,
+    reportDraftInterrupted,
+    dismissReportDraft() {
+      if (store.activeThreadId) reportDrafts.delete(store.activeThreadId)
+    },
     sendOrQueue,
     submitClarification,
     editQueuedSteering: (id, content) =>

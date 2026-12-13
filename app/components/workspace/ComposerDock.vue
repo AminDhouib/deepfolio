@@ -3,6 +3,7 @@
   import SteeringQueueBar from './SteeringQueueBar.vue'
   import {
     AGENT_BUDGET_PRESETS,
+    AUTO_BUDGET_LIMITS,
     type AgentBudgetPreset,
     type QueuedSteeringMessage,
     type ResearchThread,
@@ -218,7 +219,12 @@
                           $t(`researchTopic.presets.${preset}.label`)
                         }}</span>
                         <span :class="budgetQuota">{{
-                          $t('workspace.composer.presetBudget', AGENT_BUDGET_PRESETS[preset])
+                          preset === 'auto'
+                            ? $t('workspace.composer.presetAutoRange', {
+                                minSearches: AGENT_BUDGET_PRESETS.quick.maxSearches,
+                                maxSearches: AUTO_BUDGET_LIMITS.maxSearchesCeiling,
+                              })
+                            : $t('workspace.composer.presetBudget', AGENT_BUDGET_PRESETS[preset])
                         }}</span>
                       </span>
                       <span

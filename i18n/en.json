@@ -572,6 +572,7 @@
       "budgetLabel": "Research depth",
       "budgetExhausted": "Research budget exhausted.",
       "presetBudget": "{maxSearches} searches · {maxReads} reads",
+      "presetAutoRange": "{minSearches}–{maxSearches} searches · adaptive",
       "presetHints": {
         "auto": "Adapts depth to query complexity",
         "quick": "Fast lookup for simple facts",
@@ -602,7 +603,13 @@
       "diffBefore": "Before",
       "diffAfter": "After",
       "diffRemoved": "Removed",
-      "diffNoChanges": "No block-level changes"
+      "diffNoChanges": "No block-level changes",
+      "draftingReasoning": "Report drafting",
+      "revisingReasoning": "Report revision",
+      "draftingStatus": "Thinking and drafting the report...",
+      "revisingStatus": "Thinking and revising the report...",
+      "draftInterrupted": "Report generation was interrupted. The partial draft is preserved below.",
+      "dismissDraft": "Dismiss draft"
     },
     "evidence": {
       "previous": "Previous citation",

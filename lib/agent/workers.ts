@@ -4,6 +4,7 @@ import {
   validateDiscoveredLinks,
   type ProcessedSearchResult,
 } from '~~/lib/core/extract-learnings'
+import { detectTextLanguage } from '~~/lib/prompt'
 import {
   createSourceReader,
   sourceReadLimits,
@@ -34,6 +35,7 @@ import type {
 import type { WebSearchResult } from '~~/shared/types/types'
 import {
   abortable,
+  createIdleTotalWatchdog,
   isAbortError,
   isTimeoutError,
   OperationTimeoutError,
@@ -67,7 +69,8 @@ import {
 import { cleanSearchResults, normalizeReadableUrl } from '~~/shared/utils/source-url'
 import { getStreamErrorMessage } from '~~/shared/utils/stream-error'
 
-export const DEFAULT_EXTRACTION_PASS_TIMEOUT_MS = 60_000
+export const DEFAULT_EXTRACTION_PASS_TIMEOUT_MS = 120_000
+export const DEFAULT_EXTRACTION_PASS_MAX_TIMEOUT_MS = 240_000
 
 export interface WorkerDeps {
   aiConfig: ConfigAi
@@ -164,28 +167,24 @@ function addTokenUsage(total: TokenUsage, usage: TokenUsage) {
   }
 }
 
-function createExtractionPassSignal(parentSignal: AbortSignal | undefined, timeoutMs: number) {
-  const controller = new AbortController()
-  const forwardAbort = () => controller.abort(parentSignal?.reason)
-  if (parentSignal?.aborted) {
-    controller.abort(parentSignal.reason)
-  } else {
-    parentSignal?.addEventListener('abort', forwardAbort, { once: true })
-  }
-  const timer =
-    Number.isFinite(timeoutMs) && timeoutMs > 0
-      ? setTimeout(() => {
-          controller.abort(new OperationTimeoutError('Evidence extraction timed out.'))
-        }, timeoutMs)
-      : undefined
-  return {
-    signal: controller.signal,
-    timedOut: () => !parentSignal?.aborted && isTimeoutError(controller.signal.reason),
-    cleanup() {
-      if (timer !== undefined) clearTimeout(timer)
-      parentSignal?.removeEventListener('abort', forwardAbort)
-    },
-  }
+function createExtractionPassSignal(
+  parentSignal: AbortSignal | undefined,
+  idleTimeoutMs: number,
+  maxTimeoutMs?: number,
+) {
+  const hasIdle = Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0
+  const effectiveMax =
+    maxTimeoutMs !== undefined && Number.isFinite(maxTimeoutMs) && maxTimeoutMs > 0
+      ? Math.max(hasIdle ? idleTimeoutMs : 0, maxTimeoutMs)
+      : hasIdle
+        ? Math.max(idleTimeoutMs * 2, idleTimeoutMs)
+        : undefined
+  return createIdleTotalWatchdog({
+    parentSignal,
+    idleTimeoutMs: hasIdle ? idleTimeoutMs : undefined,
+    totalTimeoutMs: effectiveMax,
+    createTimeoutError: () => new OperationTimeoutError('Evidence extraction timed out.'),
+  })
 }
 
 async function* runEvidenceWorker(
@@ -337,6 +336,11 @@ async function* runEvidenceWorker(
           },
           scopeConstraints.searchConstraints,
         )
+    const queryScriptLang = plan ? detectTextLanguage(plan.query) : undefined
+    const queryCjkLanguage =
+      queryScriptLang === 'zh' || queryScriptLang === 'ja' || queryScriptLang === 'ko'
+        ? queryScriptLang
+        : undefined
     let limitations: SearchLimitation[] = []
     let fetched: WebSearchResult[]
     if (explicitRead) {
@@ -355,12 +359,13 @@ async function* runEvidenceWorker(
       outcome.attemptedSearches.push(plan)
       searchingWeb = true
       const startedAt = performance.now()
+      const effectiveSearchLanguage = queryCjkLanguage ?? input.searchLanguage
       try {
         fetched = await abortable(
           webSearchFunction(plan.query, {
             ...plan,
             maxResults: 5,
-            ...(input.searchLanguage && { lang: input.searchLanguage }),
+            ...(effectiveSearchLanguage && { lang: effectiveSearchLanguage }),
             signal,
             onNotice(value) {
               limitations = value
@@ -376,7 +381,8 @@ async function* runEvidenceWorker(
     throwIfAborted(signal)
     fetched = fetched.filter(allowedResult)
     if (!explicitRead) {
-      fetched = cleanSearchResults(fetched, { targetLanguage: input.searchLanguage ?? language })
+      const effectiveTargetLanguage = queryCjkLanguage ?? input.searchLanguage ?? language
+      fetched = cleanSearchResults(fetched, { targetLanguage: effectiveTargetLanguage })
       for (const { url } of fetched) retrieved.add(normalizeReadableUrl(url)!)
     }
     reader.remember(fetched)
@@ -404,12 +410,20 @@ async function* runEvidenceWorker(
       let missingQuestions: string[] = []
       let alreadyExtracted: string[] | undefined
       let repairAnchorFailures: LearningAnchorFailure[] | undefined
+      let beforeRepairLearnings: ResearchLearning[] | undefined
+      let previousPassVerifiedCount = 0
       let readRequests: ProcessedSearchResult['readRequests']
       let pageLinks: ReturnType<typeof validateDiscoveredLinks> = []
       while (true) {
         const passId = String(++passNumber)
         extractStartedAt = performance.now()
-        const passTimeout = createExtractionPassSignal(signal, extractionPassTimeoutMs)
+        const passTimeout = createExtractionPassSignal(
+          signal,
+          extractionPassTimeoutMs,
+          extractionPassTimeoutMs === DEFAULT_EXTRACTION_PASS_TIMEOUT_MS
+            ? DEFAULT_EXTRACTION_PASS_MAX_TIMEOUT_MS
+            : undefined,
+        )
         let extraction: ReturnType<typeof finalExtractionSchema.parse>
         try {
           const stream = processSearchResult({
@@ -440,6 +454,9 @@ async function* runEvidenceWorker(
           async function* capture() {
             for await (const part of stream.fullStream) {
               throwIfAborted(passTimeout.signal)
+              if (part.type === 'reasoning-delta' || part.type === 'text-delta') {
+                passTimeout.touch()
+              }
               if (part.type === 'finish') {
                 finishReason = part.finishReason
                 addTokenUsage(tokenUsage, part.totalUsage)
@@ -495,7 +512,19 @@ async function* runEvidenceWorker(
           passKind === 'repair',
         )
         assessments.push(checked.assessment)
-        outcome.learnings = deduplicateLearnings([...outcome.learnings, ...checked.learnings])
+        const baseLearningsBeforePass = outcome.learnings
+        if (
+          passKind === 'repair' &&
+          beforeRepairLearnings !== undefined &&
+          checked.learnings.length >= previousPassVerifiedCount
+        ) {
+          // Replace the immediately preceding partial pass so rephrased re-extractions do not duplicate learnings.
+          outcome.learnings = deduplicateLearnings([...beforeRepairLearnings, ...checked.learnings])
+        } else {
+          outcome.learnings = deduplicateLearnings([...outcome.learnings, ...checked.learnings])
+        }
+        beforeRepairLearnings = undefined
+        previousPassVerifiedCount = 0
         const proposedLinks = extraction.discoveredLinks?.filter(({ url }) => allowed(url))
         if (proposedLinks?.length) {
           pageLinks = validateDiscoveredLinks(
@@ -584,6 +613,8 @@ async function* runEvidenceWorker(
             ['unmatched_quotes', 'unmatched_sources'].includes(checked.assessment.reason))
         ) {
           repaired = true
+          beforeRepairLearnings = baseLearningsBeforePass
+          previousPassVerifiedCount = checked.learnings.length
           passKind = 'repair'
           repairAnchorFailures = checked.anchorFailures
           continue
@@ -697,7 +728,7 @@ export async function* runWriteReportWorker(
       },
     }
   } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw error
+    if (signal?.aborted || isAbortError(error) || isTimeoutError(error)) throw error
     yield { type: 'worker_error', message: getStreamErrorMessage({ error }) }
   }
 }
@@ -770,7 +801,12 @@ export async function* runPatchReportWorker(
       },
     }
   } catch (error) {
-    if (error instanceof ReportRevisionValidationError || signal?.aborted || isAbortError(error))
+    if (
+      error instanceof ReportRevisionValidationError ||
+      signal?.aborted ||
+      isAbortError(error) ||
+      isTimeoutError(error)
+    )
       throw error
     yield { type: 'worker_error', message: getStreamErrorMessage({ error }) }
   }

@@ -107,6 +107,32 @@ describe('finalizeLearningsFromSearchResults', () => {
     assert.equal(findings[2]?.evidence?.excerpt, runtime)
   })
 
+  it('allows unqualified bare integers from the source title while keeping body metric checks strict', () => {
+    const url = results[0].url
+    const quote = 'Mid-range VPS with 4 vCore, 8 GB ECC RAM, and €5.75/mo pricing.'
+    const [ok] = finalizeLearningsFromSearchResults(
+      [{ url, quote, learning: 'Netcup VPS 1000 G11 为 4 vCore、8 GB ECC RAM、€5.75/月。' }],
+      [{ url, title: 'VPS 1000 G11 > netcup.com', content: quote }],
+    )
+    assert.equal(ok?.evidence?.excerpt, quote)
+
+    const failures: LearningAnchorFailure[] = []
+    const [rejected] = finalizeLearningsFromSearchResults(
+      [{ url, quote, learning: 'Netcup VPS 1000 G11 价格为 €9.99/月。' }],
+      [{ url, title: 'VPS 1000 G11 > netcup.com €9.99/mo', content: quote }],
+      undefined,
+      (failure) => failures.push(failure),
+    )
+    assert.equal(rejected?.evidence, undefined)
+    assert.deepEqual(failures, [{ url, draftIndex: 0, missingAnchors: ['€9.99'] }])
+
+    const [scaledTitleOnly] = finalizeLearningsFromSearchResults(
+      [{ url, quote, learning: 'Netcup 70B model plan runs on KVM virtualization.' }],
+      [{ url, title: 'Llama 70B Hosting Plan', content: quote }],
+    )
+    assert.equal(scaledTitleOnly?.evidence, undefined)
+  })
+
   it('matches equivalent bilingual amounts, units, ranges, and identifier forms', () => {
     const cases = [
       ['The repository has 100,000 stars.', '仓库有 10 万颗星。'],

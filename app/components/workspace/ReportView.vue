@@ -2,6 +2,7 @@
   import { useEventListener, useResizeObserver } from '@vueuse/core'
   import {
     degradeSpecsInMarkdown,
+    extractAllCitedIndices,
     GENUI_LIMITS,
     specToMarkdown,
     splitMixedMarkdownAndSpecs,
@@ -16,6 +17,7 @@
     renderSafeMarkdown,
     splitStreamingMarkdownBlocks,
   } from '~/utils/markdown'
+  import ReasoningAccordion from '~/components/ReasoningAccordion.vue'
   import ReportDiffView from './ReportDiffView.vue'
   import ReportOutline from './ReportOutline.vue'
 
@@ -24,11 +26,15 @@
     activeReportId?: string
     learnings: ReadonlyArray<ResearchLearning>
     streaming?: boolean
+    patching?: boolean
     streamingMarkdown?: string
+    streamingReasoning?: string
+    draftInterrupted?: boolean
     threadTitle: string
   }>()
   const emit = defineEmits<{
     'select-version': [reportId: string]
+    'dismiss-draft': []
     'inspect-citation': [learningIndex: number]
     'citation-body-ready': [root: HTMLElement | null]
     'request-regenerate': []
@@ -48,10 +54,15 @@
     )
   })
   const mode = ref<'read' | 'diff'>('read')
-  const comparing = computed(
-    () => mode.value === 'diff' && !props.streaming && !!previousReport.value,
+  const showingDraft = computed(
+    () =>
+      (props.streaming || (props.draftInterrupted && Boolean(props.streamingMarkdown?.trim()))) &&
+      props.streamingMarkdown !== undefined,
   )
-  const showSummary = computed(() => !props.streaming && (activeReport.value?.version ?? 1) > 1)
+  const comparing = computed(
+    () => mode.value === 'diff' && !showingDraft.value && !!previousReport.value,
+  )
+  const showSummary = computed(() => !showingDraft.value && (activeReport.value?.version ?? 1) > 1)
   const scroller = useTemplateRef<HTMLElement>('scroller')
   const article = useTemplateRef<HTMLElement>('article')
   const following = ref(false)
@@ -78,7 +89,10 @@
     emit('citation-body-ready', null)
   })
 
-  const showingDraft = computed(() => props.streaming && props.streamingMarkdown !== undefined)
+  const reportBusy = computed(() => Boolean(props.streaming || props.patching))
+  const reasoningActive = computed(() =>
+    Boolean(props.patching || (props.streaming && !markdown.value.trim())),
+  )
   const markdown = computed(() =>
     showingDraft.value ? (props.streamingMarkdown ?? '') : (activeReport.value?.markdown ?? ''),
   )
@@ -180,7 +194,11 @@
     return { block: { html: renderSafeMarkdown([token], props.learnings), heading } }
   }
   const citedIndices = computed(() => {
-    const indices = showingDraft.value ? [] : (activeReport.value?.citedIndices ?? [])
+    const indices = showingDraft.value
+      ? props.draftInterrupted
+        ? extractAllCitedIndices(markdown.value, props.learnings.length)
+        : []
+      : (activeReport.value?.citedIndices ?? [])
     return [...new Set(indices)].filter((index) => index > 0 && props.learnings[index - 1])
   })
   const degradedMarkdown = computed(() => degradeSpecsInMarkdown(markdown.value))
@@ -542,7 +560,25 @@
       </details>
     </div>
 
-    <div v-if="markdown || streaming" class="relative flex min-h-0 flex-1 flex-col">
+    <div v-if="markdown || reportBusy" class="relative flex min-h-0 flex-1 flex-col">
+      <div
+        v-if="draftInterrupted && showingDraft && !reportBusy"
+        role="status"
+        class="flex items-center justify-between gap-2 border-b border-[var(--ws-border)] bg-amber-500/10 px-3 py-2 text-xs text-amber-700 sm:px-5 dark:text-amber-300"
+      >
+        <div class="flex min-w-0 items-center gap-2">
+          <UIcon name="i-lucide-alert-triangle" class="size-3.5 shrink-0" />
+          <span>{{ $t('workspace.report.draftInterrupted') }}</span>
+        </div>
+        <UButton
+          size="xs"
+          variant="ghost"
+          color="neutral"
+          class="shrink-0"
+          :label="$t('workspace.report.dismissDraft')"
+          @click="emit('dismiss-draft')"
+        />
+      </div>
       <div
         ref="scroller"
         class="ws-scroll-stable min-h-0 flex-1 overflow-auto px-6 py-8 sm:px-10"
@@ -550,6 +586,33 @@
         @touchmove.capture.passive="stopFollowing"
       >
         <ClientOnly>
+          <div
+            v-if="streamingReasoning || (reportBusy && (!markdown || patching))"
+            class="mx-auto mb-6 max-w-[68ch] print:hidden"
+          >
+            <ReasoningAccordion
+              v-if="streamingReasoning"
+              :model-value="streamingReasoning"
+              :loading="reasoningActive"
+              :label="
+                patching
+                  ? $t('workspace.report.revisingReasoning')
+                  : $t('workspace.report.draftingReasoning')
+              "
+            />
+            <div
+              v-else
+              role="status"
+              class="flex items-center gap-2 rounded-md border border-[var(--ws-border)] bg-[var(--ws-surface-subtle)]/50 px-3 py-2 text-xs text-[var(--ws-ink-muted)]"
+            >
+              <UIcon name="i-lucide-sparkles" class="ws-dot-pulse size-3.5 shrink-0" />
+              <span>{{
+                patching
+                  ? $t('workspace.report.revisingStatus')
+                  : $t('workspace.report.draftingStatus')
+              }}</span>
+            </div>
+          </div>
           <ReportDiffView
             v-if="comparing && previousReport"
             :previous="previousReport.markdown"

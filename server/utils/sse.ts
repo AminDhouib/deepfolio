@@ -75,6 +75,7 @@ export function createAgentSSEStream<T>(
     timeoutFrame: T
     errorFrame: (error: unknown) => T
     close?: () => Promise<void>
+    idleTimeoutMs?: number
   },
 ) {
   setHeader(event, 'Content-Type', 'text/event-stream; charset=utf-8')
@@ -82,12 +83,19 @@ export function createAgentSSEStream<T>(
   setHeader(event, 'Connection', 'keep-alive')
   setHeader(event, 'X-Accel-Buffering', 'no')
 
-  const request = createRequestAbort(event, serverOperationTimeout(clientTimeoutMs))
+  const serverTotalMs = serverOperationTimeout(clientTimeoutMs)
+  const serverIdleMs =
+    options.idleTimeoutMs !== undefined ? serverOperationTimeout(options.idleTimeoutMs) : undefined
+  const request = createRequestAbort(event, serverTotalMs, { idleTimeoutMs: serverIdleMs })
   return new ReadableStream<Uint8Array>({
     start(controller) {
       const writer = createSSEWriter(controller, request.canWrite)
       writer.startHeartbeat()
-      const write = (frame: T) => !request.signal.aborted && writer.write(frame)
+      const write = (frame: T) => {
+        if (request.signal.aborted) return false
+        request.touch()
+        return writer.write(frame)
+      }
       // Keep start synchronous so stream cancellation works while an upstream read is pending.
       void (async () => {
         try {

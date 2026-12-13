@@ -386,7 +386,11 @@ it('publishes report drafts in frames and flushes the last delta on completion o
   await harness.stop()
   await stoppedRun
   t.mock.timers.tick(16)
+  assert.deepEqual(drafts, ['Partial'])
+  assert.equal(harness.reportDraftInterrupted.value, true)
+  harness.dismissReportDraft()
   assert.deepEqual(drafts, ['Partial', ''])
+  assert.equal(harness.reportDraftInterrupted.value, false)
   assert.equal(store.activeThread?.reports.length, 1)
 })
 

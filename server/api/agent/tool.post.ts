@@ -9,6 +9,7 @@ import {
 } from '~~/server/utils/server-runtime'
 import { sanitizeAgentStreamError } from '~~/server/utils/sse'
 import { SsrfBlockedError } from '~~/server/utils/ssrf-guard'
+import { resolveAgentIdleTimeoutMs, resolveAgentToolTimeoutMs } from '~~/shared/utils/abort'
 import {
   agentToolRequestSchema,
   searchLanguageSchema,
@@ -41,48 +42,57 @@ export default defineEventHandler(async (event) => {
   const search = isEvidenceTool ? createServerWebSearch(runtimeConfig) : undefined
   const transport = createLocalAgentTransport({ aiConfig, webSearchFunction: search })
 
-  const stream = createLimitedAgentSSEStream<AgentToolSSEEvent>(
-    event,
+  const configuredReportTimeoutMs = Number(runtimeConfig.public.agentReportTimeoutMs)
+  const toolTimeoutMs = resolveAgentToolTimeoutMs(
+    request.toolName,
     Number(runtimeConfig.public.agentToolTimeoutMs),
-    {
-      async run(write, signal) {
-        if (request.toolName === 'read_sources' && search) {
-          // The worker treats unreadable pages as absent evidence. Reject unsafe explicit input
-          // before dispatch so the caller gets a structured blocked-URL error.
-          await Promise.all(request.input.urls.map((url) => search.validateReadUrl(url, signal)))
-        }
-        for await (const frame of transport.runTool({ ...request, signal })) {
-          if (frame.type === 'worker_error') {
-            if (!write({ ...frame, message: sanitizeAgentStreamError(frame.message) })) break
-          } else if (frame.type === 'worker_complete' && frame.outcome.error !== undefined) {
-            if (
-              !write({
-                ...frame,
-                outcome: { ...frame.outcome, error: sanitizeAgentStreamError(frame.outcome.error) },
-              })
-            )
-              break
-          } else if (!write(frame)) {
-            break
-          }
-        }
-      },
-      timeoutFrame: {
-        type: 'error',
-        nodeId,
-        code: 'timeout',
-        message: 'The agent tool timed out.',
-        retryable: true,
-      },
-      errorFrame: (error) => ({
-        type: 'error',
-        nodeId,
-        code: error instanceof SsrfBlockedError ? 'ssrf_blocked' : 'upstream',
-        message: sanitizeAgentStreamError(error),
-        retryable: !(error instanceof SsrfBlockedError),
-      }),
-      close: search?.close,
-    },
+    Number.isFinite(configuredReportTimeoutMs) && configuredReportTimeoutMs > 0
+      ? configuredReportTimeoutMs
+      : undefined,
   )
+  const idleTimeoutMs = resolveAgentIdleTimeoutMs(
+    toolTimeoutMs,
+    Number(runtimeConfig.public.agentIdleTimeoutMs),
+  )
+  const stream = createLimitedAgentSSEStream<AgentToolSSEEvent>(event, toolTimeoutMs, {
+    idleTimeoutMs,
+    async run(write, signal) {
+      if (request.toolName === 'read_sources' && search) {
+        // The worker treats unreadable pages as absent evidence. Reject unsafe explicit input
+        // before dispatch so the caller gets a structured blocked-URL error.
+        await Promise.all(request.input.urls.map((url) => search.validateReadUrl(url, signal)))
+      }
+      for await (const frame of transport.runTool({ ...request, signal })) {
+        if (frame.type === 'worker_error') {
+          if (!write({ ...frame, message: sanitizeAgentStreamError(frame.message) })) break
+        } else if (frame.type === 'worker_complete' && frame.outcome.error !== undefined) {
+          if (
+            !write({
+              ...frame,
+              outcome: { ...frame.outcome, error: sanitizeAgentStreamError(frame.outcome.error) },
+            })
+          )
+            break
+        } else if (!write(frame)) {
+          break
+        }
+      }
+    },
+    timeoutFrame: {
+      type: 'error',
+      nodeId,
+      code: 'timeout',
+      message: 'The agent tool timed out.',
+      retryable: true,
+    },
+    errorFrame: (error) => ({
+      type: 'error',
+      nodeId,
+      code: error instanceof SsrfBlockedError ? 'ssrf_blocked' : 'upstream',
+      message: sanitizeAgentStreamError(error),
+      retryable: !(error instanceof SsrfBlockedError),
+    }),
+    close: search?.close,
+  })
   return sendStream(event, stream)
 })

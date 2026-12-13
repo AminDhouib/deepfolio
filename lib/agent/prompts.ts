@@ -4,6 +4,7 @@ import { languagePrompt, resolveResponseLanguage } from '~~/lib/prompt'
 import { isExcludedSource } from '~~/lib/core/research-blackboard'
 import { buildGenUIPrompt } from '~~/shared/genui/index'
 import type {
+  AgentBudgetPolicy,
   BlackboardSnapshot,
   ReportVersion,
   ResearchThread,
@@ -37,6 +38,7 @@ export interface AgentPromptContext {
   currentPlan?: ResearchThread['currentPlan']
   activeReportSummary?: ActiveReportSummary
   availability: ToolAvailability
+  budgetPolicy?: AgentBudgetPolicy
   language: string
   searchLanguage?: string
   searchProvider?: ConfigWebSearchProvider
@@ -128,7 +130,8 @@ export function buildAgentSystemPrompt(): string {
     `When a [User Steering Update] questions or corrects an entity definition or fact, search to verify it before replying or revising the plan. Do not defend the earlier claim or assert the correction from memory. If search is unavailable, the budget is exhausted, or results remain ambiguous, state what could not be verified and ask a focused question if needed.`,
     `Match search depth to the request:
 - Simple factual or current single-point lookups (weather, exchange rates, a single date or definition): default to one focused query. Do not fan out into parallel queries across languages or channels. If the first results provide sufficient verifiable evidence, answer briefly. Follow up only if evidence is missing or clearly conflicts.
-- Complex or multi-faceted research (comparisons, reviews, technical or policy analysis, or multiple subquestions): break out independent evidence gaps and search them in parallel. Use read_sources to examine key primary sources and verify important claims. Explicitly identify conflicting evidence and use write_report when the task calls for a full report.`,
+- Complex or multi-faceted research (comparisons, reviews, technical or policy analysis, or multiple subquestions): break out independent evidence gaps and search them in parallel. Use read_sources to examine key primary sources and verify important claims. Explicitly identify conflicting evidence and use write_report when the task calls for a full report.
+- When budget mode is auto: calibrate targetDepth (quick / standard / deep / extended) via update_plan.budgetAdjustment if the question clearly warrants a deeper or lighter scope than the starting stage. Mid-research, if the topic turns out harder than expected, key comparisons remain uncovered, or earlier searches failed, call update_plan with budgetAdjustment: { expand: true, reason } instead of stopping prematurely with major gaps.`,
     `Read only discovered sources or URLs provided by the user, and only when fuller context is useful. Use numbered citations [n] only for verified findings. Never invent findings, source URLs, or citations. Explain unresolved gaps.`,
     `Use write_report for a full report and patch_report for localized changes to the active report. After a successful write_report or patch_report that satisfies the request, keep the final chat reply to a short paragraph or 2–3 bullets with the key conclusion and material risks or caveats. Do not repeat the report's sections, evidence, or metric list. Reply directly to factual requests only when verified workspace evidence already supports the answer. If an important evidence gap remains and the relevant research tool and budget are available, use them; otherwise finish with verified evidence and note the gap.`,
     `Choose search query languages according to the topic and likely primary sources. When a preferred search language is configured, prefer it for general queries, but switch to the topic's native language when searching region-specific or native-language products, policies, or sources.`,
@@ -143,18 +146,27 @@ export function renderAgentDynamicContext(context: AgentPromptContext, maxTokens
   const remainingSearches = Math.max(0, maxSearches - usedSearches)
   const remainingReads = Math.max(0, maxReads - usedReads)
   const escapeData = (data: unknown) => JSON.stringify(data).replaceAll('<', '\\u003c')
+  const budgetPolicy = context.budgetPolicy
+  const canExpandBudget = Boolean(budgetPolicy?.mode === 'auto' && budgetPolicy.canExpand)
   const rows = [
     `Current date: ${new Date().toISOString().slice(0, 10)}.`,
-    `Budget (cap, not a quota): searches used ${usedSearches}/${maxSearches} (${remainingSearches} remaining); reads used ${usedReads}/${maxReads} (${remainingReads} remaining).`,
+    budgetPolicy?.mode === 'auto'
+      ? `Budget mode: auto (adaptive; current stage searches ${usedSearches}/${maxSearches}, ${remainingSearches} remaining; reads ${usedReads}/${maxReads}, ${remainingReads} remaining; ceiling ${budgetPolicy.maxSearchesCeiling} searches / ${budgetPolicy.maxReadsCeiling} reads${canExpandBudget ? '; expandable via update_plan.budgetAdjustment if complexity or material gaps justify deeper research' : '; expansion limit reached'}).`
+      : `Budget (cap, not a quota): searches used ${usedSearches}/${maxSearches} (${remainingSearches} remaining); reads used ${usedReads}/${maxReads} (${remainingReads} remaining).`,
     `Available tools: ${Object.keys(buildAvailableTools(availability)).join(', ') || 'none'}.`,
     languagePrompt(context.language),
   ]
   if (context.searchLanguage)
-    rows.push(`Search language: ${resolveResponseLanguage(context.searchLanguage)}.`)
-  if (!remainingSearches && !remainingReads)
     rows.push(
-      'Research budget exhausted. Finish with verified evidence or summarize the remaining gaps.',
+      `Search language: ${resolveResponseLanguage(context.searchLanguage)}. Switch to the topic's native language (e.g. Chinese for mainland China products, VPS reviews, or policies) whenever primary sources or community reviews are primarily in that language.`,
     )
+  if (!remainingSearches && !remainingReads) {
+    rows.push(
+      canExpandBudget
+        ? 'Current stage budget reached. Either finish with verified evidence, or call update_plan with budgetAdjustment.expand=true and a concrete reason if material evidence gaps still justify deeper investigation.'
+        : 'Research budget exhausted. Finish with verified evidence or summarize the remaining gaps.',
+    )
+  }
   const wrap = (items: string[]) => `<workspace_state>\n${items.join('\n')}\n</workspace_state>`
   let used = countTokens(wrap(rows))
   function add(label: string, data: unknown) {

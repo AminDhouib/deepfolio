@@ -182,8 +182,13 @@ export function finalizeLearningsFromSearchResults(
     const missingAnchors: string[] = []
     if (quote && source) {
       const quoteAnchors = learningAnchors(quote)
+      const titleAnchors = source.title ? learningAnchors(source.title) : undefined
       for (const [key, token] of learningAnchors(text)) {
-        if (!quoteAnchors.has(key)) missingAnchors.push(token)
+        if (quoteAnchors.has(key)) continue
+        // Allow unqualified bare integers (e.g., product model numbers like "1000" or headline
+        // years like "2026") to be anchored by the source's title when absent from the body quote.
+        if (key.startsWith('quantity::') && /^\d+$/.test(token) && titleAnchors?.has(key)) continue
+        missingAnchors.push(token)
       }
       if (missingAnchors.length)
         onMissingAnchors?.({ draftIndex, url: learning.url, missingAnchors })

@@ -27,6 +27,31 @@ export const AGENT_BUDGET_PRESETS = {
   { maxSearches: number; maxReads: number }
 >
 
+export const AUTO_DEPTH_TIERS = {
+  quick: { maxSearches: 4, maxReads: 4 },
+  standard: { maxSearches: 10, maxReads: 8 },
+  deep: { maxSearches: 16, maxReads: 12 },
+  extended: { maxSearches: 24, maxReads: 16 },
+} as const
+
+export type AutoDepthTier = keyof typeof AUTO_DEPTH_TIERS
+
+export const AUTO_BUDGET_LIMITS = {
+  maxSearchesCeiling: AUTO_DEPTH_TIERS.extended.maxSearches,
+  maxReadsCeiling: AUTO_DEPTH_TIERS.extended.maxReads,
+  escalationStepSearches: 6,
+  escalationStepReads: 4,
+  maxEscalationsPerRun: 3,
+  maxFailedSearchCompensations: 4,
+} as const
+
+export interface AgentBudgetPolicy {
+  mode: 'auto' | 'fixed'
+  canExpand: boolean
+  maxSearchesCeiling: number
+  maxReadsCeiling: number
+}
+
 export const FOLLOWUP_BUDGET_TOPUP = {
   minRemainingSearches: 6,
   addSearches: 4,
@@ -311,7 +336,7 @@ export interface ReportVersion {
   createdAt: string
 }
 
-/** Public identifiers and counts only; omit private model labels, endpoints, and raw errors. */
+/** Safe run identifiers and counts; server mode restricts model IDs to the public allow-list while client mode records the user's configured model name. */
 export interface ThreadRunMeta {
   mode?: 'server' | 'client'
   aiProvider?: ConfigAiProvider

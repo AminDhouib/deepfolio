@@ -48,4 +48,35 @@ describe('server request abort lifecycle', () => {
     assert.equal(serverOperationTimeout(120_000), 115_000)
     assert.equal(serverOperationTimeout(3_000), 1_000)
   })
+
+  it('resets the idle watchdog on touch until the total ceiling expires', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { event } = createEvent()
+    const requestAbort = createRequestAbort(event, 100, { idleTimeoutMs: 40 })
+
+    t.mock.timers.tick(30)
+    assert.equal(requestAbort.signal.aborted, false)
+    requestAbort.touch()
+
+    t.mock.timers.tick(30)
+    assert.equal(requestAbort.signal.aborted, false)
+    requestAbort.touch()
+
+    // Total ceiling (100ms) still fires even when kept alive past idleTimeoutMs
+    t.mock.timers.tick(40)
+    assert.equal(requestAbort.signal.aborted, true)
+    assert.equal(requestAbort.reason(), 'timeout')
+    requestAbort.cleanup()
+  })
+
+  it('fires the idle watchdog early when no frames arrive', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { event } = createEvent()
+    const requestAbort = createRequestAbort(event, 100, { idleTimeoutMs: 40 })
+
+    t.mock.timers.tick(40)
+    assert.equal(requestAbort.signal.aborted, true)
+    assert.equal(requestAbort.reason(), 'timeout')
+    requestAbort.cleanup()
+  })
 })

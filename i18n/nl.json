@@ -572,6 +572,7 @@
       "budgetLabel": "Onderzoeksdiepte",
       "budgetExhausted": "Het onderzoeksbudget is opgebruikt.",
       "presetBudget": "{maxSearches}× zoeken · {maxReads}× lezen",
+      "presetAutoRange": "{minSearches}–{maxSearches}× zoeken · adaptief",
       "presetHints": {
         "auto": "Past diepte aan op complexiteit",
         "quick": "Snel antwoord voor simpele vragen",
@@ -602,7 +603,13 @@
       "diffBefore": "Vóór wijziging",
       "diffAfter": "Na wijziging",
       "diffRemoved": "Verwijderd",
-      "diffNoChanges": "Geen wijzigingen op blokniveau"
+      "diffNoChanges": "Geen wijzigingen op blokniveau",
+      "draftingReasoning": "Rapport opstellen",
+      "revisingReasoning": "Rapport herzien",
+      "draftingStatus": "Rapport aan het uitdenken en schrijven...",
+      "revisingStatus": "Rapport aan het herzien...",
+      "draftInterrupted": "Het genereren van het rapport is onderbroken. Het gedeeltelijke concept is hieronder bewaard.",
+      "dismissDraft": "Concept sluiten"
     },
     "evidence": {
       "previous": "Vorige bronverwijzing",

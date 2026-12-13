@@ -4,6 +4,7 @@ import { APICallError, InvalidToolInputError } from 'ai'
 import { buildAgentBlackboardContext, buildAgentPrompts } from '~~/lib/agent/prompts'
 import {
   buildCoreMessagesFromThread,
+  publicAgentRunMeta,
   resolveOrchestratorMode,
   runAgentTurnLocal,
   type AgentTurnRequest,
@@ -814,4 +815,101 @@ it('surfaces the SSE timeout and forwards caller cancellation and the local time
   const operation = collect(stalled.runTurn({ ...request, signal: abort.signal }))
   abort.abort(new Error('switching direction'))
   await assert.rejects(operation, /switching direction/)
+})
+
+it('records custom client model names without leaking api keys while keeping server mode allow-listed', () => {
+  const clientMeta = publicAgentRunMeta(
+    'client',
+    {
+      provider: 'openai-compatible',
+      model: ' custom-provider/my-model-2026 ',
+      extractorModel: 'custom-provider/fast-extractor',
+      apiKey: '  secret-api-key  ',
+    },
+    'tavily',
+    'zh',
+  )
+  assert.equal(clientMeta.aiModel, 'custom-provider/my-model-2026')
+  assert.equal(clientMeta.extractorModel, 'custom-provider/fast-extractor')
+
+  const leakedKeyMeta = publicAgentRunMeta(
+    'client',
+    {
+      provider: 'openai-compatible',
+      model: 'secret-api-key',
+      extractorModel: ' secret-api-key ',
+      apiKey: '  secret-api-key  ',
+    },
+    'tavily',
+  )
+  assert.equal(leakedKeyMeta.aiModel, undefined)
+  assert.equal(leakedKeyMeta.extractorModel, undefined)
+
+  const serverMeta = publicAgentRunMeta(
+    'server',
+    {
+      provider: 'openai-compatible',
+      model: 'private-internal-alias',
+      extractorModel: 'deepseek-chat',
+      apiKey: 'secret-api-key',
+    },
+    'tavily',
+  )
+  assert.equal(serverMeta.aiModel, undefined)
+  assert.equal(serverMeta.extractorModel, 'deepseek-chat')
+})
+
+it('clamps budgetPolicy ceilings to the server wire limit and resets idle timeouts on incoming SSE frames', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let postedBody: Record<string, unknown> | undefined
+  const encoder = new TextEncoder()
+  const streamReady = Promise.withResolvers<void>()
+  let pushChunk!: (frame: unknown) => void
+  let closeStream!: () => void
+  const server = serverTransport(
+    async (_url, init) => {
+      postedBody = JSON.parse(String(init?.body))
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          pushChunk = (frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`))
+          closeStream = () => controller.close()
+          streamReady.resolve()
+        },
+      })
+      return new Response(stream, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })
+    },
+    { turnTimeoutMs: 500, idleTimeoutMs: 100 },
+  )
+
+  const collected: AgentTurnEvent[] = []
+  const runPromise = (async () => {
+    for await (const event of server.runTurn({
+      ...request,
+      budgetPolicy: {
+        mode: 'auto',
+        canExpand: true,
+        maxSearchesCeiling: 120,
+        maxReadsCeiling: 99,
+      },
+    })) {
+      collected.push(event)
+    }
+  })()
+
+  await streamReady.promise
+  t.mock.timers.tick(80)
+  pushChunk({ type: 'text-delta', delta: 'part 1 ' })
+  await new Promise((resolve) => setImmediate(resolve))
+  t.mock.timers.tick(80)
+  pushChunk({ type: 'text-delta', delta: 'part 2' })
+  closeStream()
+  await runPromise
+
+  assert.equal(collected.length, 2)
+  assert.deepEqual(postedBody?.budgetPolicy, {
+    mode: 'auto',
+    canExpand: true,
+    maxSearchesCeiling: 64,
+    maxReadsCeiling: 64,
+  })
 })

@@ -4,8 +4,11 @@ import type { AgentToolProgressEvent, BlackboardBudget } from '~~/shared/types/a
 import type { ConfigWebSearchProvider } from '~~/shared/types/config'
 import {
   abortable,
+  createIdleTotalWatchdog,
   isTimeoutError,
   OperationTimeoutError,
+  resolveAgentIdleTimeoutMs,
+  resolveAgentToolTimeoutMs,
   throwIfAborted,
 } from '~~/shared/utils/abort'
 import {
@@ -35,6 +38,8 @@ export interface WorkspaceAgentTransport extends AgentTransport {
 interface TransportTimeouts {
   turnTimeoutMs: number
   toolTimeoutMs: number
+  reportTimeoutMs?: number
+  idleTimeoutMs?: number
 }
 
 interface ServerAgentTransportOptions extends TransportTimeouts {
@@ -70,32 +75,33 @@ async function* withTimeout<T>(
   callerSignal: AbortSignal | undefined,
   run: (signal: AbortSignal) => AsyncIterable<T>,
   keepOnTimeout?: (event: T) => boolean,
+  idleTimeoutMs?: number,
 ): AsyncGenerator<T> {
   throwIfAborted(callerSignal)
-  const controller = new AbortController()
-  const forwardAbort = () => controller.abort(callerSignal?.reason)
-  callerSignal?.addEventListener('abort', forwardAbort, { once: true })
-  const timer = setTimeout(() => {
-    controller.abort(new OperationTimeoutError('The agent operation timed out.'))
-  }, timeoutMs)
+  const watchdog = createIdleTotalWatchdog({
+    totalTimeoutMs: timeoutMs,
+    idleTimeoutMs,
+    parentSignal: callerSignal,
+    createTimeoutError: () => new OperationTimeoutError('The agent operation timed out.'),
+  })
   try {
-    for await (const event of run(controller.signal)) {
+    for await (const event of run(watchdog.signal)) {
       if (
-        controller.signal.aborted &&
+        watchdog.signal.aborted &&
         (callerSignal?.aborted ||
-          !isTimeoutError(controller.signal.reason) ||
+          !isTimeoutError(watchdog.signal.reason) ||
           !keepOnTimeout?.(event))
       )
-        throwIfAborted(controller.signal)
+        throwIfAborted(watchdog.signal)
+      watchdog.touch()
       yield event
     }
-    throwIfAborted(controller.signal)
+    throwIfAborted(watchdog.signal)
   } catch (error) {
-    throwIfAborted(controller.signal)
+    throwIfAborted(watchdog.signal)
     throw error
   } finally {
-    clearTimeout(timer)
-    callerSignal?.removeEventListener('abort', forwardAbort)
+    watchdog.cleanup()
   }
 }
 
@@ -131,89 +137,119 @@ export function createServerAgentTransport(
     mode: 'server',
     getCapabilities: () => options.capabilities,
     runTurn({ signal, onRunMeta, ...body }) {
-      return withTimeout(options.turnTimeoutMs, signal, async function* (combinedSignal) {
-        const { projectAgentBlackboardContext } = await abortable(
-          import('~~/lib/agent/prompts'),
-          combinedSignal,
-        )
-        const { currentPlan, activeReportSummary, availability } = body
-        for await (const event of post<AgentTurnSSEEvent>(
-          '/api/agent/turn',
-          {
-            messages: projectAgentHistory(body.messages),
-            blackboard: {
-              ...projectAgentBlackboardContext(body.blackboard),
-              budget: projectBudget(body.blackboard.budget),
+      const idleMs = resolveAgentIdleTimeoutMs(options.turnTimeoutMs, options.idleTimeoutMs)
+      return withTimeout(
+        options.turnTimeoutMs,
+        signal,
+        async function* (combinedSignal) {
+          const { projectAgentBlackboardContext } = await abortable(
+            import('~~/lib/agent/prompts'),
+            combinedSignal,
+          )
+          const { currentPlan, activeReportSummary, availability } = body
+          for await (const event of post<AgentTurnSSEEvent>(
+            '/api/agent/turn',
+            {
+              messages: projectAgentHistory(body.messages),
+              blackboard: {
+                ...projectAgentBlackboardContext(body.blackboard),
+                budget: projectBudget(body.blackboard.budget),
+              },
+              currentPlan: currentPlan && {
+                ...projectAgentPlan(currentPlan),
+                updatedAt: currentPlan.updatedAt.trim().slice(0, agentApiLimits.shortDateChars),
+              },
+              activeReportSummary: activeReportSummary && {
+                title: activeReportSummary.title.slice(0, researchLearningLimits.title),
+                version: activeReportSummary.version,
+                headings: activeReportSummary.headings
+                  .slice(0, agentApiLimits.reportHeadings)
+                  .map((heading) => heading.slice(0, agentApiLimits.reportHeadingChars)),
+                citationCount: Math.min(
+                  activeReportSummary.citationCount,
+                  researchInputLimits.learnings,
+                ),
+              },
+              availability: {
+                canSearch: availability.canSearch,
+                canRead: availability.canRead,
+                canWriteReport: availability.canWriteReport,
+                canPatchReport: availability.canPatchReport,
+                canAskUser: availability.canAskUser,
+                canUpdatePlan: availability.canUpdatePlan,
+              },
+              ...(body.budgetPolicy && {
+                budgetPolicy: {
+                  mode: body.budgetPolicy.mode,
+                  canExpand: body.budgetPolicy.canExpand,
+                  maxSearchesCeiling: Math.min(
+                    SERVER_BUDGET_LIMIT,
+                    body.budgetPolicy.maxSearchesCeiling,
+                  ),
+                  maxReadsCeiling: Math.min(SERVER_BUDGET_LIMIT, body.budgetPolicy.maxReadsCeiling),
+                },
+              }),
+              language: body.language,
+              searchLanguage: body.searchLanguage,
+              searchProvider: body.searchProvider,
+              mode: body.mode,
             },
-            currentPlan: currentPlan && {
-              ...projectAgentPlan(currentPlan),
-              updatedAt: currentPlan.updatedAt.trim().slice(0, agentApiLimits.shortDateChars),
-            },
-            activeReportSummary: activeReportSummary && {
-              title: activeReportSummary.title.slice(0, researchLearningLimits.title),
-              version: activeReportSummary.version,
-              headings: activeReportSummary.headings
-                .slice(0, agentApiLimits.reportHeadings)
-                .map((heading) => heading.slice(0, agentApiLimits.reportHeadingChars)),
-              citationCount: Math.min(
-                activeReportSummary.citationCount,
-                researchInputLimits.learnings,
-              ),
-            },
-            availability: {
-              canSearch: availability.canSearch,
-              canRead: availability.canRead,
-              canWriteReport: availability.canWriteReport,
-              canPatchReport: availability.canPatchReport,
-              canAskUser: availability.canAskUser,
-              canUpdatePlan: availability.canUpdatePlan,
-            },
-            language: body.language,
-            searchLanguage: body.searchLanguage,
-            searchProvider: body.searchProvider,
-            mode: body.mode,
-          },
-          combinedSignal,
-        )) {
-          if (event.type === 'meta') {
-            onRunMeta?.({
-              mode: 'server',
-              aiProvider: event.provider,
-              aiModel: event.model,
-              ...(event.extractorModel && { extractorModel: event.extractorModel }),
-              apiProtocol: event.apiProtocol,
-              ...(event.reasoningEffort && { reasoningEffort: event.reasoningEffort }),
-              searchProvider: event.searchProvider,
-              ...(event.searchLanguage && { searchLanguage: event.searchLanguage }),
-            })
-          } else yield event
-        }
-      })
+            combinedSignal,
+          )) {
+            if (event.type === 'meta') {
+              onRunMeta?.({
+                mode: 'server',
+                aiProvider: event.provider,
+                aiModel: event.model,
+                ...(event.extractorModel && { extractorModel: event.extractorModel }),
+                apiProtocol: event.apiProtocol,
+                ...(event.reasoningEffort && { reasoningEffort: event.reasoningEffort }),
+                searchProvider: event.searchProvider,
+                ...(event.searchLanguage && { searchLanguage: event.searchLanguage }),
+              })
+            } else yield event
+          }
+        },
+        undefined,
+        idleMs,
+      )
     },
     runTool({ signal, ...body }) {
-      return withTimeout(options.toolTimeoutMs, signal, async function* (combinedSignal) {
-        const input = {
-          ...body.input,
-          rootQuery: body.input.rootQuery.trim().slice(0, researchRequestLimits.originalQuery),
-          ...(body.toolName === 'research_search' && {
-            remainingReads: Math.min(SERVER_BUDGET_LIMIT, body.input.remainingReads),
-          }),
-        }
-        if ('autoReadPool' in input) delete input.autoReadPool
-        for await (const event of post<AgentToolSSEEvent>(
-          '/api/agent/tool',
-          { toolName: body.toolName, input },
-          combinedSignal,
-        )) {
-          if (event.type === 'error') {
-            yield {
-              type: 'worker_error',
-              nodeId: event.nodeId,
-              message: event.message,
-            } satisfies AgentToolProgressEvent
-          } else yield event
-        }
-      })
+      const totalMs = resolveAgentToolTimeoutMs(
+        body.toolName,
+        options.toolTimeoutMs,
+        options.reportTimeoutMs,
+      )
+      const idleMs = resolveAgentIdleTimeoutMs(totalMs, options.idleTimeoutMs)
+      return withTimeout(
+        totalMs,
+        signal,
+        async function* (combinedSignal) {
+          const input = {
+            ...body.input,
+            rootQuery: body.input.rootQuery.trim().slice(0, researchRequestLimits.originalQuery),
+            ...(body.toolName === 'research_search' && {
+              remainingReads: Math.min(SERVER_BUDGET_LIMIT, body.input.remainingReads),
+            }),
+          }
+          if ('autoReadPool' in input) delete input.autoReadPool
+          for await (const event of post<AgentToolSSEEvent>(
+            '/api/agent/tool',
+            { toolName: body.toolName, input },
+            combinedSignal,
+          )) {
+            if (event.type === 'error') {
+              yield {
+                type: 'worker_error',
+                nodeId: event.nodeId,
+                message: event.message,
+              } satisfies AgentToolProgressEvent
+            } else yield event
+          }
+        },
+        undefined,
+        idleMs,
+      )
     },
   }
 }
@@ -234,9 +270,14 @@ export function createWorkspaceAgentTransport(
     | { nuxt: ReturnType<typeof useNuxtApp> },
 ): WorkspaceAgentTransport {
   const publicConfig = runtime.public
-  const timeouts = {
+  const configuredReport = Number(publicConfig.agentReportTimeoutMs)
+  const configuredIdle = Number(publicConfig.agentIdleTimeoutMs)
+  const timeouts: TransportTimeouts = {
     turnTimeoutMs: Number(publicConfig.agentTurnTimeoutMs),
     toolTimeoutMs: Number(publicConfig.agentToolTimeoutMs),
+    ...(Number.isFinite(configuredReport) &&
+      configuredReport > 0 && { reportTimeoutMs: configuredReport }),
+    ...(Number.isFinite(configuredIdle) && configuredIdle > 0 && { idleTimeoutMs: configuredIdle }),
   }
   if ('access' in context) {
     const { access, accessDeniedMessage, searchProvider } = context
@@ -286,19 +327,33 @@ export function createWorkspaceAgentTransport(
       }
     },
     runTurn(request) {
-      return withTimeout(timeouts.turnTimeoutMs, request.signal, async function* (signal) {
-        yield* (await loadLocal(signal)).runTurn({ ...request, signal })
-      })
+      const idleMs = resolveAgentIdleTimeoutMs(timeouts.turnTimeoutMs, timeouts.idleTimeoutMs)
+      return withTimeout(
+        timeouts.turnTimeoutMs,
+        request.signal,
+        async function* (signal) {
+          yield* (await loadLocal(signal)).runTurn({ ...request, signal })
+        },
+        undefined,
+        idleMs,
+      )
     },
     runTool(request) {
-      return withTimeout(
+      const totalMs = resolveAgentToolTimeoutMs(
+        request.toolName,
         timeouts.toolTimeoutMs,
+        timeouts.reportTimeoutMs,
+      )
+      const idleMs = resolveAgentIdleTimeoutMs(totalMs, timeouts.idleTimeoutMs)
+      return withTimeout(
+        totalMs,
         request.signal,
         async function* (signal) {
           yield* (await loadLocal(signal)).runTool({ ...request, signal })
         },
         // Account for completed reads and retain the worker's terminal error before throwing.
         (event) => event.type === 'worker_complete',
+        idleMs,
       )
     },
   }

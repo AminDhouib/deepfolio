@@ -7,6 +7,7 @@ import {
   modelReasoning,
   modelStream,
   modelText,
+  type MockModelPart,
 } from './helpers/mock-language-model.ts'
 import {
   runPatchReportWorker,
@@ -19,6 +20,7 @@ import {
 } from '~~/lib/agent/workers'
 import type { WebSearchFunction } from '~~/lib/core/web-search'
 import type { AgentToolProgressEvent } from '~~/shared/types/agent-thread'
+import { OperationTimeoutError } from '~~/shared/utils/abort'
 import { getSearchFailureReason } from '~~/shared/utils/search-failure'
 import {
   findReportBlocksForPatch,
@@ -951,4 +953,138 @@ it('highlights the final Markdown block indices when replacements change the blo
       .map(({ markdown }) => markdown.trim()),
     ['Updated first [1].', '- Added [1].\n- More detail.', 'Revised second [1].'],
   )
+})
+
+it('replaces partial pass learnings on repair instead of duplicating rephrased facts', async () => {
+  const quoteA = 'The plan costs $10 per month with 4 vCPU.'
+  const quoteB = 'The datacenter sits in Frankfurt and Amsterdam.'
+  mockModel(
+    extraction([
+      { url, learning: '套餐月付 10 美元、4 vCPU。', quote: quoteA },
+      { url, learning: '数据中心提供 999 GB 流量。', quote: quoteB },
+    ]),
+    extraction([
+      { url, learning: '该方案为 4 vCPU，月费 $10。', quote: quoteA },
+      { url, learning: '机房位于法兰克福与阿姆斯特丹。', quote: quoteB },
+    ]),
+  )
+  const events = await collect(
+    runSearchWorker(input, {
+      ...deps,
+      webSearchFunction: async () => [{ url, content: `${quoteA} ${quoteB}` }],
+    }),
+  )
+  const done = events.find(({ type }) => type === 'worker_complete')!
+  assert.equal(done.outcome.status, 'verified')
+  assert.deepEqual(
+    done.outcome.learnings.map(({ learning }) => learning),
+    ['该方案为 4 vCPU，月费 $10。', '机房位于法兰克福与阿姆斯特丹。'],
+  )
+})
+
+it('switches provider search lang to match CJK queries even when default searchLanguage is en', async () => {
+  const seenLangs: Array<string | undefined> = []
+  mockModel(extraction([evidence]))
+  await collect(
+    runSearchWorker(
+      {
+        ...input,
+        searchLanguage: 'en',
+        plan: { query: '香港 CN2 GIA VPS 实测', researchGoal: '核实香港线路评测' },
+      },
+      {
+        ...deps,
+        webSearchFunction: async (_query, options) => {
+          seenLangs.push(options?.lang)
+          return [{ url, content: snippet }]
+        },
+      },
+    ),
+  )
+  assert.deepEqual(seenLangs, ['zh'])
+})
+
+it('rethrows upstream TimeoutError from write_report and patch_report workers', async () => {
+  globals.getLanguageModel = () =>
+    new MockLanguageModelV3({
+      async doStream() {
+        throw new OperationTimeoutError('Upstream stream timed out.')
+      },
+    })
+  await assert.rejects(
+    collect(
+      runWriteReportWorker(
+        { rootQuery: 'Project results', learnings: [learning], language: 'en' },
+        deps,
+      ),
+    ),
+    OperationTimeoutError,
+  )
+  await assert.rejects(
+    collect(
+      runPatchReportWorker(
+        {
+          rootQuery: 'Project results',
+          learnings: [learning],
+          language: 'en',
+          currentReport: '# Report\n\nBody [1].',
+          currentCitationCount: 1,
+          targetCitations: [1],
+          instruction: 'Tighten wording.',
+        },
+        deps,
+      ),
+    ),
+    OperationTimeoutError,
+  )
+})
+
+it('renews extraction idle timeout on streaming reasoning deltas until completion', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const payload = JSON.stringify(extraction([evidence]))
+  const streamReady = Promise.withResolvers<void>()
+  let pushPart!: (part: MockModelPart) => void
+  let finishStream!: () => void
+  globals.getLanguageModel = () =>
+    new MockLanguageModelV3({
+      async doStream({ abortSignal }) {
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              abortSignal?.addEventListener(
+                'abort',
+                () => controller.error(abortSignal.reason),
+                { once: true },
+              )
+              pushPart = (part) => controller.enqueue(part)
+              finishStream = () => controller.close()
+              streamReady.resolve()
+            },
+          }),
+        }
+      },
+    })
+
+  const runPromise = collect(
+    runSearchWorker(input, {
+      ...deps,
+      extractionPassTimeoutMs: 100,
+      webSearchFunction: async () => [{ url, content: snippet }],
+    }),
+  )
+
+  await streamReady.promise
+  // Tick 70ms, emit reasoning-delta (resets 100ms idle timer), tick another 70ms (total 140ms > 100ms idle, < 200ms max).
+  t.mock.timers.tick(70)
+  pushPart({ type: 'reasoning-start', id: 'r1' })
+  pushPart({ type: 'reasoning-delta', id: 'r1', delta: 'Thinking...' })
+  await new Promise((resolve) => setImmediate(resolve))
+  t.mock.timers.tick(70)
+  pushPart({ type: 'reasoning-end', id: 'r1' })
+  for (const part of [...modelText(payload), modelFinish()]) pushPart(part)
+  finishStream()
+
+  const events = await runPromise
+  const done = events.find(({ type }) => type === 'worker_complete')
+  assert.equal(done?.outcome.status, 'verified')
 })

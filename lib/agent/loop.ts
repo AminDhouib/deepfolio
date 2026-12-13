@@ -27,7 +27,10 @@ import {
 } from '~~/lib/core/research-blackboard'
 import { resolveConversationLanguage } from '~~/lib/prompt'
 import {
+  AUTO_BUDGET_LIMITS,
+  AUTO_DEPTH_TIERS,
   FOLLOWUP_BUDGET_TOPUP,
+  type AgentBudgetPolicy,
   type AgentErrorCode,
   type AgentToolProgressEvent,
   type AgentTurnEvent,
@@ -295,8 +298,25 @@ export function createAgentLoop(
   let streamingAssistant: AssistantThreadMessage | undefined
   const streamingNodes = new Set<ResearchGraphNode>()
   let workerStateChanged = false
+  let escalationsUsed = 0
+  let failedSearchCompensations = 0
   const activeReport = () => thread.reports.find(({ id }) => id === thread.activeReportId)
   const skippedReads = new WeakMap<ToolPart, SkippedRead[]>()
+
+  function budgetPolicy(): AgentBudgetPolicy {
+    const isAuto = thread.settings.preset === 'auto'
+    const snapshot = blackboard.serialize().budget
+    const maxSearchesCeiling = Math.max(snapshot.maxSearches, AUTO_BUDGET_LIMITS.maxSearchesCeiling)
+    const maxReadsCeiling = Math.max(snapshot.maxReads, AUTO_BUDGET_LIMITS.maxReadsCeiling)
+    const hasHeadroom =
+      snapshot.maxSearches < maxSearchesCeiling || snapshot.maxReads < maxReadsCeiling
+    return {
+      mode: isAuto ? 'auto' : 'fixed',
+      canExpand: isAuto && hasHeadroom && escalationsUsed < AUTO_BUDGET_LIMITS.maxEscalationsPerRun,
+      maxSearchesCeiling,
+      maxReadsCeiling,
+    }
+  }
 
   function recordUsage(usage: ThreadRunMeta['tokenUsage']) {
     if (!usage) return
@@ -480,6 +500,7 @@ export function createAgentLoop(
         currentPlan: thread.currentPlan,
         activeReportSummary,
         availability: available,
+        budgetPolicy: budgetPolicy(),
         language,
         searchLanguage,
         searchProvider: options.searchProvider,
@@ -489,18 +510,29 @@ export function createAgentLoop(
             : (thread.settings.orchestratorMode ?? 'auto'),
         signal,
         onRunMeta(meta) {
-          const extractorModel = publicAgentModelId(meta.extractorModel)
+          const resolvedMode =
+            options.mode === 'server'
+              ? 'server'
+              : meta.mode === 'server' || meta.mode === 'client'
+                ? meta.mode
+                : options.mode
+          const resolveModel = (model: string | undefined) =>
+            resolvedMode === 'client'
+              ? model?.trim().slice(0, 128) || undefined
+              : publicAgentModelId(model)
+          const aiModel = resolveModel(meta.aiModel)
+          const extractorModel = resolveModel(meta.extractorModel)
           const reasoningEffort = parseAiReasoningEffort(meta.reasoningEffort)
           const effectiveSearchLanguage = searchLanguageSchema.safeParse(
             meta.searchLanguage ?? searchLanguage,
           ).data
           thread.runMeta = {
-            mode: meta.mode === 'server' || meta.mode === 'client' ? meta.mode : options.mode,
+            mode: resolvedMode,
             aiProvider:
               meta.aiProvider && isSupportedAiProvider(meta.aiProvider)
                 ? meta.aiProvider
                 : undefined,
-            aiModel: publicAgentModelId(meta.aiModel),
+            ...(aiModel && { aiModel }),
             ...(extractorModel && { extractorModel }),
             apiProtocol:
               meta.apiProtocol === 'responses' || meta.apiProtocol === 'chat-completions'
@@ -1071,6 +1103,36 @@ export function createAgentLoop(
         },
       )
     }
+    // In auto mode, compensate transient search failures with zero verified evidence (bounded per
+    // run) so provider/extraction hiccups do not silently starve the effective research budget,
+    // while avoiding infinite retries on permanent auth/rate-limit errors.
+    if (
+      thread.settings.preset === 'auto' &&
+      failedSearchCompensations < AUTO_BUDGET_LIMITS.maxFailedSearchCompensations
+    ) {
+      const transientFailedSearches = commitOrder.filter(
+        ({ task, node }) =>
+          task.action === 'search' &&
+          node.status === 'error' &&
+          node.verifiedCount === 0 &&
+          node.searchFailureReason !== 'authentication' &&
+          node.searchFailureReason !== 'rate_limit',
+      ).length
+      const remainingAllowance =
+        AUTO_BUDGET_LIMITS.maxFailedSearchCompensations - failedSearchCompensations
+      const addSearches = Math.min(transientFailedSearches, remainingAllowance)
+      if (addSearches > 0) {
+        const previousMax = blackboard.serialize().budget.maxSearches
+        const compensated = blackboard.adjustBudget({
+          addSearches,
+          maxSearchesCeiling: AUTO_BUDGET_LIMITS.maxSearchesCeiling,
+        })
+        if (compensated.changed) {
+          failedSearchCompensations += compensated.maxSearches - previousMax
+          thread.settings.maxSearches = compensated.maxSearches
+        }
+      }
+    }
     // The per-job catch handles transport errors; keep unexpected task failures visible as well.
     const rejected = settled.find((result) => result.status === 'rejected')
     if (rejected?.status === 'rejected') throw rejected.reason
@@ -1122,6 +1184,7 @@ export function createAgentLoop(
     publish()
     let outcome: ReportOutcome | undefined
     let failure: string | undefined
+    let timedOut = false
     let revisionIssues: Extract<AgentToolProgressEvent, { type: 'worker_error' }>['revisionIssues']
     try {
       for await (const event of transport.runTool(request)) {
@@ -1142,6 +1205,7 @@ export function createAgentLoop(
         setToolResult(part, 'interrupted', 'Report generation was interrupted.')
         throw error
       }
+      if (isTimeoutError(error)) timedOut = true
       const feedback = reportRevisionWorkerError(error)
       failure = feedback?.message ?? getStreamErrorMessage({ error })
       revisionIssues = feedback?.revisionIssues
@@ -1152,7 +1216,14 @@ export function createAgentLoop(
         'error',
         failure ?? 'No complete report was received.',
         {},
-        revisionIssues ? { revisionIssues } : {},
+        {
+          ...(revisionIssues && { revisionIssues }),
+          ...(timedOut && {
+            code: 'timeout',
+            guidance:
+              'Report generation timed out. Do not immediately repeat the exact same report call; either reduce scope/sections if retrying once, or summarize the verified conclusions and key risks directly in chat.',
+          }),
+        },
       )
       return
     }
@@ -1205,18 +1276,87 @@ export function createAgentLoop(
         part.startedAtMs = Date.now()
         try {
           if (!available.canUpdatePlan) throw new Error('update_plan is unavailable.')
-          const { scopeUpdate, ...plan } = updatePlanInputSchema.parse(part.input)
+          const { scopeUpdate, budgetAdjustment, ...plan } = updatePlanInputSchema.parse(part.input)
           const scope = scopeUpdate
             ? blackboard.updateScopeConstraints(scopeUpdate)
             : blackboard.getScopeConstraints()
+          let budgetFeedback: Record<string, unknown> | undefined
+          if (budgetAdjustment) {
+            const policy = budgetPolicy()
+            if (policy.mode !== 'auto') {
+              budgetFeedback = {
+                budgetAdjusted: false,
+                budgetNote:
+                  'Fixed budget preset is active; finish within the configured cap or ask the user to expand it.',
+              }
+            } else {
+              const current = blackboard.serialize().budget
+              const initialPlanning = current.usedSearches === 0 && current.usedReads === 0
+              const tier = budgetAdjustment.targetDepth
+                ? AUTO_DEPTH_TIERS[budgetAdjustment.targetDepth]
+                : undefined
+              const tierRaisesBudget = Boolean(
+                tier &&
+                (tier.maxSearches > current.maxSearches || tier.maxReads > current.maxReads),
+              )
+              // Avoid double-expanding when both targetDepth (higher than current) and expand: true are set.
+              const applyExpandStep = Boolean(budgetAdjustment.expand) && !tierRaisesBudget
+              const wantsExpand = tierRaisesBudget || applyExpandStep
+              if (wantsExpand && !policy.canExpand) {
+                budgetFeedback = {
+                  budgetAdjusted: false,
+                  budget: current,
+                  budgetNote: 'Auto budget ceiling or per-run expansion limit reached.',
+                }
+              } else {
+                const updated = blackboard.adjustBudget({
+                  ...(tier && {
+                    targetSearches: tier.maxSearches,
+                    targetReads: tier.maxReads,
+                    allowShrink: initialPlanning && !budgetAdjustment.expand,
+                  }),
+                  ...(applyExpandStep && {
+                    addSearches: AUTO_BUDGET_LIMITS.escalationStepSearches,
+                    addReads: AUTO_BUDGET_LIMITS.escalationStepReads,
+                  }),
+                  maxSearchesCeiling: policy.maxSearchesCeiling,
+                  maxReadsCeiling: policy.maxReadsCeiling,
+                })
+                if (updated.changed) {
+                  thread.settings.maxSearches = updated.maxSearches
+                  thread.settings.maxReads = updated.maxReads
+                  if (wantsExpand) escalationsUsed++
+                }
+                budgetFeedback = {
+                  budgetAdjusted: updated.changed,
+                  budget: {
+                    maxSearches: updated.maxSearches,
+                    usedSearches: current.usedSearches,
+                    maxReads: updated.maxReads,
+                    usedReads: current.usedReads,
+                  },
+                }
+              }
+            }
+          }
           thread.currentPlan = { ...plan, updatedAt: now() }
           assistant.parts.push({ type: 'plan', ...plan, scopeVersion: scope.version })
-          setToolResult(part, 'ok', 'Research plan updated.', {}, { scopeVersion: scope.version })
+          setToolResult(
+            part,
+            'ok',
+            'Research plan updated.',
+            {},
+            { scopeVersion: scope.version, ...budgetFeedback },
+          )
         } catch (error) {
           setToolResult(part, 'error', getStreamErrorMessage({ error }))
         }
       }
-      const jobs = planEvidence(parts, available, forceFinalize)
+      // Re-evaluate availability after update_plan so same-turn budget expansions unlock searches immediately.
+      const effectiveAvailable = parts.some(({ toolName }) => toolName === 'update_plan')
+        ? availability(forceFinalize)
+        : available
+      const jobs = planEvidence(parts, effectiveAvailable, forceFinalize)
       if (jobs.length) {
         publish()
         await runEvidenceJobs(jobs, parts, language, signal)
@@ -1289,6 +1429,8 @@ export function createAgentLoop(
 
   async function runLoop() {
     let turns = 0
+    escalationsUsed = 0
+    failedSearchCompensations = 0
     try {
       await checkpoint()
       while (!stopRequested) {

@@ -399,6 +399,46 @@ function buildBlackboard(
     return { maxSearches, maxReads }
   }
 
+  function adjustBudget(options: {
+    targetSearches?: number
+    targetReads?: number
+    addSearches?: number
+    addReads?: number
+    maxSearchesCeiling?: number
+    maxReadsCeiling?: number
+    allowShrink?: boolean
+  }): { maxSearches: number; maxReads: number; changed: boolean } {
+    const previousSearches = maxSearches
+    const previousReads = maxReads
+    const searchCeiling = Math.max(
+      maxSearches,
+      Math.min(64, Math.floor(options.maxSearchesCeiling ?? 64)),
+    )
+    const readCeiling = Math.max(maxReads, Math.min(64, Math.floor(options.maxReadsCeiling ?? 64)))
+    if (options.targetSearches !== undefined) {
+      const target = Math.min(
+        searchCeiling,
+        Math.max(usedSearches, Math.floor(options.targetSearches)),
+      )
+      maxSearches = options.allowShrink ? target : Math.max(maxSearches, target)
+    }
+    if (options.targetReads !== undefined) {
+      const target = Math.min(readCeiling, Math.max(usedReads, Math.floor(options.targetReads)))
+      maxReads = options.allowShrink ? target : Math.max(maxReads, target)
+    }
+    if (options.addSearches && options.addSearches > 0) {
+      maxSearches = Math.min(searchCeiling, maxSearches + Math.floor(options.addSearches))
+    }
+    if (options.addReads && options.addReads > 0) {
+      maxReads = Math.min(readCeiling, maxReads + Math.floor(options.addReads))
+    }
+    return {
+      maxSearches,
+      maxReads,
+      changed: maxSearches !== previousSearches || maxReads !== previousReads,
+    }
+  }
+
   function planTasks(
     candidates: Array<SearchPlan & { parentNodeId?: string }>,
     maxCount: number,
@@ -681,6 +721,7 @@ function buildBlackboard(
     recordReadAttempts,
     releasePendingNode,
     grantFollowUpBudget,
+    adjustBudget,
     mergeExtractedSourceHashes,
     getAllSources: () => [...discoveredSources.values()].map((source) => ({ ...source })),
     getScopeConstraints,
