@@ -25,6 +25,37 @@ function valueAt(value: unknown, path: string[]): unknown {
   return value
 }
 
+function repairSpecJsonSyntax(raw: string): string {
+  // Repair Markdown-style adjacent citations inside JSON: `"citations":[12][19][22]` -> `"citations":[12,19,22]`.
+  return raw.replace(
+    /("citations"\s*:\s*)(\[\s*\d+(?:\s*,\s*\d+)*\s*\](?:\s*\[\s*\d+(?:\s*,\s*\d+)*\s*\])+)/g,
+    (_, prefix: string, groups: string) => {
+      const numbers = [...groups.matchAll(/\d+/g)].map((match) => match[0])
+      return `${prefix}[${numbers.join(',')}]`
+    },
+  )
+}
+
+function parseSpecLineWithRepair(line: string): ReturnType<typeof parseSpecStreamLine> {
+  const direct = parseSpecStreamLine(line)
+  if (direct) return direct
+  const repairedCitations = repairSpecJsonSyntax(line)
+  if (repairedCitations !== line) {
+    const parsed = parseSpecStreamLine(repairedCitations)
+    if (parsed) return parsed
+  }
+  // Repair misplaced `"children":[...]` placed right after closing `value` with a stray brace:
+  // `...,"showLegend":true},"children":[]}}` -> `...,"showLegend":true,"children":[]}}`.
+  const repairedChildren = repairedCitations.replace(
+    /\},\s*"children"\s*:\s*(\[[^[\]]*\])\s*\}\s*\}$/,
+    ',"children":$1}}',
+  )
+  if (repairedChildren !== repairedCitations) {
+    return parseSpecStreamLine(repairedChildren)
+  }
+  return null
+}
+
 export function parseSpecBlock(
   raw: string,
   options?: GenUIValidationOptions,
@@ -39,7 +70,7 @@ export function parseSpecBlock(
 
   for (const line of raw.split(/\r\n|\n|\r/)) {
     if (!line.trim()) continue
-    const patch = parseSpecStreamLine(line)
+    const patch = parseSpecLineWithRepair(line)
     if (!patch) {
       malformed = true
       continue
@@ -97,7 +128,13 @@ export function parseSpecBlock(
     try {
       parsed = JSON.parse(raw)
     } catch {
-      return { spec: null, bytes, reason: 'invalid_json' }
+      const repaired = repairSpecJsonSyntax(raw)
+      if (repaired === raw) return { spec: null, bytes, reason: 'invalid_json' }
+      try {
+        parsed = JSON.parse(repaired)
+      } catch {
+        return { spec: null, bytes, reason: 'invalid_json' }
+      }
     }
   } else if (malformed && !options?.streaming) {
     return { spec: null, bytes, reason: 'invalid_jsonl' }

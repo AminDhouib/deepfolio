@@ -411,7 +411,7 @@ async function* runEvidenceWorker(
       let alreadyExtracted: string[] | undefined
       let repairAnchorFailures: LearningAnchorFailure[] | undefined
       let beforeRepairLearnings: ResearchLearning[] | undefined
-      let previousPassVerifiedCount = 0
+      let previousPassLearnings: ResearchLearning[] = []
       let readRequests: ProcessedSearchResult['readRequests']
       let pageLinks: ReturnType<typeof validateDiscoveredLinks> = []
       while (true) {
@@ -516,15 +516,26 @@ async function* runEvidenceWorker(
         if (
           passKind === 'repair' &&
           beforeRepairLearnings !== undefined &&
-          checked.learnings.length >= previousPassVerifiedCount
+          checked.learnings.length > 0
         ) {
-          // Replace the immediately preceding partial pass so rephrased re-extractions do not duplicate learnings.
-          outcome.learnings = deduplicateLearnings([...beforeRepairLearnings, ...checked.learnings])
+          // Replace the immediately preceding partial pass for every URL re-extracted by repair,
+          // while preserving verified learnings from any URL the repair pass did not touch.
+          const repairedUrls = new Set(
+            checked.learnings.map(({ url }) => normalizeReadableUrl(url) ?? url),
+          )
+          const preservedPreviousPass = previousPassLearnings.filter(
+            ({ url }) => !repairedUrls.has(normalizeReadableUrl(url) ?? url),
+          )
+          outcome.learnings = deduplicateLearnings([
+            ...beforeRepairLearnings,
+            ...preservedPreviousPass,
+            ...checked.learnings,
+          ])
         } else {
           outcome.learnings = deduplicateLearnings([...outcome.learnings, ...checked.learnings])
         }
         beforeRepairLearnings = undefined
-        previousPassVerifiedCount = 0
+        previousPassLearnings = []
         const proposedLinks = extraction.discoveredLinks?.filter(({ url }) => allowed(url))
         if (proposedLinks?.length) {
           pageLinks = validateDiscoveredLinks(
@@ -614,7 +625,7 @@ async function* runEvidenceWorker(
         ) {
           repaired = true
           beforeRepairLearnings = baseLearningsBeforePass
-          previousPassVerifiedCount = checked.learnings.length
+          previousPassLearnings = checked.learnings
           passKind = 'repair'
           repairAnchorFailures = checked.anchorFailures
           continue

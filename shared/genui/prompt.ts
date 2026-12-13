@@ -4,10 +4,10 @@ export function buildGenUIPrompt(target: 'chat' | 'report'): string {
       ? 'Max 1 per reply. Never for greetings, clarification, short facts or progress. Do not repeat the new report’s MetricGrid.'
       : 'Max 1–3 per report.'
 
-  return `Optional visuals: 2+ comparable entities, 3+ KPIs/time points, tradeoffs or profiles. ${limit}
-Hardware/cost: ChartBlock for comparable numbers, MetricGrid for key specs, ProsCons for tradeoffs.
-Use verified learnings and citations:[n] (positive integers). No bare URLs.
-RFC6902 JSONL in \`\`\`spec: /root then /elements/<id>, one patch per line. Leaves use children:[]. No state or events.
+  return `Optional visuals: 2+ entities, 3+ KPIs/dates, tradeoffs or profiles. ${limit}
+ChartBlock for comparable numbers, MetricGrid for key specs, ProsCons for tradeoffs.
+Verified learnings; citations:[1,2] (not [1][2]); no bare URLs.
+RFC6902 JSONL in \`\`\`spec (/root, /elements/<id>, 1 patch/line); fields in props:{}, leaves children:[]; no state/events.
 \`\`\`spec
 {"op":"add","path":"/root","value":"m"}
 {"op":"add","path":"/elements/m","value":{"type":"MetricCard","props":{"label":"RAM","value":"4","unit":"GB","citations":[1]},"children":[]}}

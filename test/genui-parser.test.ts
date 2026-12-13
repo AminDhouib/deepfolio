@@ -143,6 +143,28 @@ describe('GenUI mixed Markdown parser', () => {
     assert.equal(Object.hasOwn(spec, 'state'), false)
     assert.equal(Object.hasOwn(Object.prototype, 'genuiTest'), false)
   })
+
+  it('recovers common model formatting slips (adjacent citations, flattened props, misplaced children) without accepting execution fields', () => {
+    const prosCons = [
+      '{"op":"add","path":"/root","value":"tradeoffs"}',
+      '{"op":"add","path":"/elements/tradeoffs","value":{"type":"ProsCons","title":"Regions","pros":[{"text":"Japan","citations":[12][19][22]}],"cons":[{"text":"Hong Kong","citations":[10][12]}],"on":{"click":"ignored"},"state":{"x":1},"children":[]}}',
+    ].join('\n')
+    const parsedProsCons = parseSpecBlock(prosCons)
+    assert.ok(parsedProsCons.spec)
+    assert.equal(parsedProsCons.spec.elements.tradeoffs.type, 'ProsCons')
+    assert.deepEqual(extractSpecCitations(parsedProsCons.spec), [10, 12, 19, 22])
+    assert.equal(Object.hasOwn(parsedProsCons.spec.elements.tradeoffs.props, 'on'), false)
+    assert.equal(Object.hasOwn(parsedProsCons.spec.elements.tradeoffs.props, 'state'), false)
+
+    const chart = [
+      '{"op":"add","path":"/root","value":"latency"}',
+      '{"op":"add","path":"/elements/latency","value":{"type":"ChartBlock","title":"Latency","chartType":"bar","categories":["CT","CU","CM"],"series":[{"name":"Tokyo","values":[70,90,110],"citations":[15]}],"showLegend":true},"children":[]}}',
+    ].join('\n')
+    const parsedChart = parseSpecBlock(chart)
+    assert.ok(parsedChart.spec)
+    assert.equal(parsedChart.spec.elements.latency.type, 'ChartBlock')
+    assert.deepEqual(extractSpecCitations(parsedChart.spec), [15])
+  })
 })
 
 it('collects all component citation fields as well as surrounding prose, including blocks beyond the render cap', () => {

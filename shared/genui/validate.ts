@@ -5,6 +5,17 @@ import type { GenUIValidationOptions, GenUIValidationResult } from '~~/shared/ge
 
 const components = genuiCatalog.data.components
 const unsafeKeys = new Set(['__proto__', 'constructor', 'prototype'])
+const reservedElementKeys = new Set([
+  'type',
+  'props',
+  'children',
+  'on',
+  'watch',
+  'repeat',
+  'visible',
+  'slots',
+  'state',
+])
 
 export function isSafeSpecKey(key: string): boolean {
   return !unsafeKeys.has(key)
@@ -95,7 +106,17 @@ export function validateGenUISpec(
     }
     const type = element.type as GenUIComponentName
     const component = components[type]
-    const parsed = component.props.safeParse(element.props)
+    let rawProps = element.props
+    if (rawProps === undefined) {
+      // Tolerate flattened element objects when a model places component props directly on the element.
+      const inferred: Record<string, unknown> = {}
+      for (const [propKey, propValue] of Object.entries(element)) {
+        if (reservedElementKeys.has(propKey) || !isSafeSpecKey(propKey)) continue
+        inferred[propKey] = propValue
+      }
+      if (Object.keys(inferred).length > 0) rawProps = inferred
+    }
+    const parsed = component.props.safeParse(rawProps)
     if (!parsed.success) {
       if (depth === 1) rootFailure = 'invalid_root_props'
       return

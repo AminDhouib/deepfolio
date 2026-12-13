@@ -982,6 +982,53 @@ it('replaces partial pass learnings on repair instead of duplicating rephrased f
   )
 })
 
+it('replaces same-URL partial learnings on repair even when repair yields fewer items, while keeping other URLs', async () => {
+  const urlB = 'https://other.example.com/tokyo'
+  const quoteA1 = 'The US plan costs 988 CNY per year with 4 vCPU and 8 GB RAM.'
+  const quoteA2 = 'The Singapore plan is 1 vCPU and 1 GB RAM at 420 CNY per year.'
+  const quoteB = 'The Tokyo node averages 69 ms across three carriers.'
+  mockModel(
+    extraction(
+      [
+        { url, learning: '988 元/年为美国 4核8G 套餐。', quote: quoteA1 },
+        { url, learning: '新加坡 1核1G 年付 420 元。', quote: quoteA2 },
+        { url, learning: '新加坡 4核8G 含 999 GB 流量。', quote: quoteA2 },
+        { url: urlB, learning: '东京节点三网平均 69 ms。', quote: quoteB },
+      ],
+      { relevantUrls: [url, urlB] },
+    ),
+    // Repair re-extracts `url` with 1 consolidated verified learning (< 2 previous verified on `url`) and omits `urlB`.
+    extraction([
+      {
+        url,
+        learning: '美国 4核8G 年付 988 元，新加坡仅提供 1核1G（420 元/年）。',
+        quote: `${quoteA1} ${quoteA2}`,
+      },
+    ]),
+  )
+  const events = await collect(
+    runSearchWorker(
+      { ...input, numLearnings: 4 },
+      {
+        ...deps,
+        webSearchFunction: async () => [
+          { url, content: `${quoteA1} ${quoteA2}` },
+          { url: urlB, content: quoteB },
+        ],
+      },
+    ),
+  )
+  const done = events.find(({ type }) => type === 'worker_complete')!
+  assert.equal(done.outcome.status, 'verified')
+  assert.deepEqual(
+    done.outcome.learnings.map(({ url: itemUrl, learning: itemText }) => [itemUrl, itemText]),
+    [
+      [urlB, '东京节点三网平均 69 ms。'],
+      [url, '美国 4核8G 年付 988 元，新加坡仅提供 1核1G（420 元/年）。'],
+    ],
+  )
+})
+
 it('switches provider search lang to match CJK queries even when default searchLanguage is en', async () => {
   const seenLangs: Array<string | undefined> = []
   mockModel(extraction([evidence]))
