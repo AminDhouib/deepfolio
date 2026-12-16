@@ -10,12 +10,18 @@ Live demo: <a href="https://deep-research.ataw.top" target="_blank">https://deep
 
 ---
 
-**Sponsors**
+<a id="sponsor"></a>**Sponsors**
 
 <a href="https://mangoproxy.com/?utm_source=anotiawang&utm_medium=partner&utm_campaign=anotiawang_github" target="_blank">MangoProxy</a> provides Residential, ISP, Mobile, and Datacenter proxies in 200+ locations for web scraping, automation, SEO, and multi-account management. Promo code: `GITHUBISP` - 8% off Static ISP proxies.
 
 <a href="https://mangoproxy.com/?utm_source=anotiawang&utm_medium=partner&utm_campaign=anotiawang_github" target="_blank">
 <img width="300" alt="MangoProxy" src="https://github.com/user-attachments/assets/bef14f25-e95b-472a-985c-56ae7b116a10" />
+</a>
+
+<a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=deepfolio_github_sponsorship" target="_blank">Byteful</a> supplies ethical residential, mobile, ISP, and datacenter proxies, plus scraping and AI automation tools. Use code **`DEEPFOLIO10`**: 10% off residential proxies.
+
+<a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=deepfolio_github_sponsorship" target="_blank">
+<img width="600" alt="Byteful" src="https://github.com/user-attachments/assets/61e73925-80b4-4ff7-a37e-7ef5a36dc91b" />
 </a>
 
 ---

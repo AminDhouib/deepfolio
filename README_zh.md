@@ -10,12 +10,18 @@
 
 ---
 
-**赞助商**
+<a id="sponsor"></a>**赞助商**
 
 <a href="https://mangoproxy.com/?utm_source=anotiawang&utm_medium=partner&utm_campaign=anotiawang_github" target="_blank">MangoProxy</a> 提供覆盖 200+ 地区的住宅、ISP、移动与数据中心代理，适用于网页抓取、自动化、SEO 及多账号管理。优惠码：`GITHUBISP` —— 静态 ISP 代理 8% 折扣。
 
 <a href="https://mangoproxy.com/?utm_source=anotiawang&utm_medium=partner&utm_campaign=anotiawang_github" target="_blank">
 <img width="300" alt="MangoProxy" src="https://github.com/user-attachments/assets/bef14f25-e95b-472a-985c-56ae7b116a10" />
+</a>
+
+<a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=deepfolio_github_sponsorship" target="_blank">Byteful</a> 提供合规的住宅、移动、ISP 与数据中心代理，以及网页抓取和 AI 自动化工具。优惠码 **`DEEPFOLIO10`**：住宅代理 10% 折扣。
+
+<a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=deepfolio_github_sponsorship" target="_blank">
+<img width="600" alt="Byteful" src="https://github.com/user-attachments/assets/61e73925-80b4-4ff7-a37e-7ef5a36dc91b" />
 </a>
 
 ---
