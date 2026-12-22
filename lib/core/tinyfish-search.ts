@@ -95,7 +95,7 @@ async function failed(label: string, response: Response, apiKey: string, signal?
   )
 }
 
-/** Native news, domain, date-window, rolling-window and language filters. */
+/** Native news, domain and date filters; the language is passed through as `language`. */
 export function buildTinyFishFilters(options: WebSearchOptions): {
   tinyfish: TinyFishFilters
   limitations: SearchLimitation[]
@@ -157,7 +157,7 @@ export async function searchWithTinyFish(
           sourceType: 'search-result',
           url,
           ...(typeof r.title === 'string' && r.title ? { title: r.title } : {}),
-          // News dates can be relative ("2 days ago"), as with Serply.
+          // Dates may be free text ("Jul 28, 2026", "2 days ago"), as with Serply.
           ...(typeof r.date === 'string' && r.date ? { publishedAt: r.date } : {}),
         },
       ]
