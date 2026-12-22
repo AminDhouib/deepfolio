@@ -421,7 +421,7 @@ it('passes cancellation to Tavily search and extraction HTTP requests', async (t
 })
 
 it(
-  'bounds all six slow search requests and preserves caller cancellation',
+  'bounds all seven slow search requests and preserves caller cancellation',
   { timeout: 3000 },
   async (t) => {
     const previousAdapter = axios.defaults.adapter
@@ -435,6 +435,7 @@ it(
       'serply',
       'exa',
       'keenable',
+      'tinyfish',
     ] as const) {
       for (const phase of ['headers', 'body', 'caller'] as const) {
         // Axios resolves only after the whole body, so its adapter represents both phases.
@@ -1142,6 +1143,204 @@ describe('exa provider', () => {
     await assert.rejects(searchWeb(pendingConfig, 'query', controllerOptions), {
       name: 'AbortError',
     })
+    assert.equal(pending.mock.callCount(), 2)
+  })
+})
+
+describe('tinyfish provider', () => {
+  const url = 'https://example.com/article'
+  const config = { provider: 'tinyfish', apiKey: ' test-key ' } as const
+
+  it('sends one GET with native filters and maps snippets', async () => {
+    const notices: unknown[] = []
+    const requests: URL[] = []
+    const results = await searchWeb(
+      {
+        ...config,
+        fetch: async (input, init) => {
+          const headers = new Headers(init?.headers)
+          assert.equal(init?.method ?? 'GET', 'GET')
+          assert.equal(init?.redirect, 'error')
+          assert.equal(headers.get('x-api-key'), 'test-key')
+          assert.equal(headers.get('x-tf-client-name'), 'deepfolio')
+          requests.push(new URL(String(input)))
+          return Response.json({
+            results: [
+              { url, title: 'Article', snippet: ' First ', date: '2 days ago' },
+              { url: 'https://example.org/post', title: '', snippet: 'Second' },
+              { url: 'https://example.org/empty', snippet: ' ' },
+              { url: 'ftp://example.org/file', snippet: 'Not web' },
+              { snippet: 'No URL' },
+              null,
+            ],
+          })
+        },
+      },
+      'AI product launches',
+      {
+        intent: 'news',
+        startDate: '2026-11-01',
+        endDate: '2026-11-28',
+        timeRange: 'week',
+        includeDomains: ['example.com', 'example.org'],
+        lang: 'ko',
+        onNotice: (limitations) => notices.push(limitations),
+      },
+    )
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0]!.origin + requests[0]!.pathname, 'https://api.search.tinyfish.ai/')
+    assert.deepEqual(Object.fromEntries(requests[0]!.searchParams), {
+      query: 'AI product launches',
+      domain_type: 'news',
+      include_domains: 'example.com,example.org',
+      after_date: '2026-11-01',
+      before_date: '2026-11-28',
+      language: 'ko',
+    })
+    assert.deepEqual(notices, [[]])
+    assert.deepEqual(results, [
+      {
+        content: 'First',
+        sourceType: 'search-result',
+        url,
+        title: 'Article',
+        publishedAt: '2 days ago',
+      },
+      { content: 'Second', sourceType: 'search-result', url: 'https://example.org/post' },
+    ])
+  })
+
+  it('maps each rolling window and never mixes it with explicit dates', () => {
+    for (const [timeRange, minutes] of [
+      ['day', '1440'],
+      ['week', '10080'],
+      ['month', '43200'],
+      ['year', '525600'],
+    ] as const) {
+      assert.deepEqual(buildSearchFilters('tinyfish', { timeRange }).tinyfish, {
+        recency_minutes: minutes,
+      })
+    }
+    assert.deepEqual(
+      buildSearchFilters('tinyfish', { endDate: '2024-02-29', timeRange: 'year' }).tinyfish,
+      { before_date: '2024-02-29' },
+    )
+    assert.deepEqual(buildSearchFilters('tinyfish', { intent: 'general', includeDomains: [] }), {
+      google: {},
+      firecrawl: {},
+      tavily: {},
+      tinyfish: {},
+      limitations: [],
+    })
+  })
+
+  it('trims to the requested count and rejects bad input before fetching', async (t) => {
+    const fetch = t.mock.fn(async () =>
+      Response.json({
+        results: Array.from({ length: 10 }, (_, i) => ({ url: `${url}/${i}`, snippet: 'R' })),
+      }),
+    )
+    for (const [maxResults, count] of [
+      [undefined, 5],
+      [0, 1],
+      [3.9, 3],
+      [20, 10],
+      [NaN, 5],
+    ] as const) {
+      assert.equal((await searchWeb({ ...config, fetch }, 'query', { maxResults })).length, count)
+    }
+    const calls = fetch.mock.callCount()
+    await assert.rejects(searchWeb({ ...config, fetch }, 'x'.repeat(2001)), /at most 2000/)
+    await assert.rejects(searchWeb({ ...config, apiKey: ' ', fetch }, 'query'), /key is required/)
+    for (const apiKey of ['bad\nkey', 'bad key', 'k\u00e9y'])
+      await assert.rejects(searchWeb({ ...config, apiKey, fetch }, 'query'), (error: Error) => {
+        assert.match(error.message, /invalid characters/)
+        assert.ok(!error.message.includes(apiKey.trim()))
+        return true
+      })
+    await assert.rejects(
+      searchWeb({ ...config, fetch }, 'query', { startDate: '2026-03-02', endDate: '2026-03-01' }),
+      /must not be after/,
+    )
+    assert.equal(fetch.mock.callCount(), calls)
+  })
+
+  it('reports HTTP errors with status, redacts the key and rejects unexpected bodies', async () => {
+    const reply = (body: unknown, status: number) => async () => Response.json(body, { status })
+    await assert.rejects(
+      searchWeb(
+        { ...config, fetch: reply({ error: { message: 'Invalid key test-key' } }, 401) },
+        'query',
+      ),
+      (error: Error & { status?: number }) => {
+        assert.equal(error.status, 401)
+        assert.match(error.message, /HTTP 401: Invalid key \[redacted\]/)
+        assert.ok(!error.message.includes('test-key'))
+        return true
+      },
+    )
+    await assert.rejects(
+      searchWeb({ ...config, fetch: async () => new Response('<html>', { status: 502 }) }, 'query'),
+      { message: /HTTP 502$/, status: 502 },
+    )
+    await assert.rejects(
+      searchWeb({ ...config, fetch: reply({ message: 'busy' }, 200) }, 'query'),
+      /unexpected response shape/,
+    )
+  })
+
+  it('reads Markdown through TinyFetch and skips per-URL errors and empty text', async () => {
+    const finalUrl = 'https://example.com/final'
+    let payload: unknown = {
+      results: [{ url, final_url: finalUrl, title: 'Page', text: '# Page\n\nBody' }],
+      errors: [],
+    }
+    const read = createWebSearch({
+      ...config,
+      fetch: async (input, init) => {
+        const headers = new Headers(init?.headers)
+        assert.equal(input, 'https://api.fetch.tinyfish.ai')
+        assert.equal(init?.method, 'POST')
+        assert.equal(headers.get('x-api-key'), 'test-key')
+        assert.equal(headers.get('x-tf-client-name'), 'deepfolio')
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          urls: [url],
+          format: 'markdown',
+          per_url_timeout_ms: 15_000,
+        })
+        return Response.json(payload)
+      },
+    }).readSource!
+    assert.deepEqual(await read(url, {}), {
+      url,
+      finalUrl,
+      title: 'Page',
+      content: '# Page\n\nBody',
+      sourceType: 'page',
+    })
+    payload = { results: [], errors: [{ url, error: 'bot_blocked' }] }
+    assert.equal(await read(url, {}), undefined)
+    payload = { results: [{ url, text: ' ' }], errors: [] }
+    assert.equal(await read(url, {}), undefined)
+    payload = { results: [{ url, text: null }], errors: [] }
+    assert.equal(await read(url, {}), undefined)
+
+    const readError = createReadSource({
+      ...config,
+      fetch: async () => Response.json({ error: { message: 'No credits' } }, { status: 402 }),
+    })!
+    await assert.rejects(readError(url, {}), { message: /HTTP 402: No credits$/, status: 402 })
+  })
+
+  it('cancels search and read requests with the caller signal', async (t) => {
+    const pending = t.mock.fn(() => new Promise<Response>(() => {}))
+    const controller = new AbortController()
+    const pendingConfig = { ...config, fetch: pending }
+    const search = searchWeb(pendingConfig, 'query', { signal: controller.signal })
+    const read = createReadSource(pendingConfig)!(url, { signal: controller.signal })
+    controller.abort()
+    await assert.rejects(search, { name: 'AbortError' })
+    await assert.rejects(read, { name: 'AbortError' })
     assert.equal(pending.mock.callCount(), 2)
   })
 })

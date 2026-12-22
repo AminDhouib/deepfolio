@@ -153,6 +153,9 @@
         "exa": {
           "help": "Alleen beschikbaar in servermodus. Zoek op het web met Exa en lees pagina's wanneer nodig. Een API-sleutel is verplicht; haal er een op via {0}."
         },
+        "tinyfish": {
+          "help": "Zoek op het web met TinySearch en lees pagina's wanneer nodig met TinyFetch, beide van TinyFish. Een API-sleutel is verplicht; haal er een op via {0}."
+        },
         "webrouter": {
           "help": "Alleen servermodus. Zoeken en bronnen lezen via een WebRouter MCP-server die je zelf draait; zie {0}. Werkt zonder sleutels via de sleutelloze backends van WebRouter; sleutels op die server worden in plaats daarvan gebruikt."
         },

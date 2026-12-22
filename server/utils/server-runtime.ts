@@ -1,6 +1,7 @@
 import type { RuntimeConfig } from 'nuxt/schema'
 import { EXA_API_BASE, isExaKeyError } from '~~/lib/core/exa-search'
 import { KEENABLE_API_BASE } from '~~/lib/core/keenable-search'
+import { isTinyFishKeyError, TINYFISH_FETCH_ENDPOINT } from '~~/lib/core/tinyfish-search'
 import {
   createRequestLimiter,
   normalizeConcurrencyLimit,
@@ -145,6 +146,7 @@ const pooledProviders = {
   serply: 'Serply',
   keenable: 'Keenable',
   exa: 'Exa',
+  tinyfish: 'TinyFish',
 } as const
 
 const fixedReadEndpoints: Partial<Record<ConfigWebSearchProvider, string>> = {
@@ -152,6 +154,7 @@ const fixedReadEndpoints: Partial<Record<ConfigWebSearchProvider, string>> = {
   keenable: KEENABLE_API_BASE,
   parallel: PARALLEL_SEARCH_ENDPOINT,
   exa: EXA_API_BASE,
+  tinyfish: TINYFISH_FETCH_ENDPOINT,
 }
 
 function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
@@ -172,11 +175,17 @@ function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
       {
         label: pooledProviders[pooled],
         signal: options.signal,
-        isKeyError: pooled === 'exa' ? isExaKeyError : undefined,
+        isKeyError:
+          pooled === 'exa' ? isExaKeyError : pooled === 'tinyfish' ? isTinyFishKeyError : undefined,
       },
     )
   }
-  if (provider === 'tavily' || provider === 'exa' || (provider === 'keenable' && !keyless)) {
+  if (
+    provider === 'tavily' ||
+    provider === 'exa' ||
+    provider === 'tinyfish' ||
+    (provider === 'keenable' && !keyless)
+  ) {
     search.readSource = (url, options) =>
       getApiKeyPool(provider, apiKey).withKey(
         (key) => createReadSource({ ...config, apiKey: key })!(url, options),
@@ -187,14 +196,16 @@ function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
           isKeyError:
             provider === 'exa'
               ? isExaKeyError
-              : (error) => {
-                  const httpError = error as {
-                    status?: number
-                    response?: { status?: number }
-                  } | null
-                  const status = httpError?.response?.status ?? httpError?.status
-                  return status === 401 || status === 403
-                },
+              : provider === 'tinyfish'
+                ? isTinyFishKeyError
+                : (error) => {
+                    const httpError = error as {
+                      status?: number
+                      response?: { status?: number }
+                    } | null
+                    const status = httpError?.response?.status ?? httpError?.status
+                    return status === 401 || status === 403
+                  },
         },
       )
   } else {

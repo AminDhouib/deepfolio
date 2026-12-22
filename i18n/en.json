@@ -153,6 +153,9 @@
         "exa": {
           "help": "Server Mode only. Use Exa for web search and on-demand page reading. An API key is required; get one at {0}."
         },
+        "tinyfish": {
+          "help": "Web search via TinySearch and on-demand page reading via TinyFetch, both from TinyFish. Requires an API key; get one at {0}."
+        },
         "webrouter": {
           "help": "Server Mode only. Search and read sources through a WebRouter MCP server you run; see {0}. It works with no keys through WebRouter's keyless backends; keys set on that server are used instead."
         },
