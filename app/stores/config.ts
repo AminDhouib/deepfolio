@@ -29,7 +29,7 @@ function validateWebSearchConfig(ws: Config['webSearch']) {
   const hasKey = !!ws.apiKey?.trim()
   if (ws.provider === 'parallel' || ws.provider === 'exa' || ws.provider === 'webrouter')
     return false
-  if (['tavily', 'serply', 'tinyfish'].includes(ws.provider) && !hasKey) return false
+  if (['tavily', 'serply', 'searchapi', 'tinyfish'].includes(ws.provider) && !hasKey) return false
   // Firecrawl-compatible providers accept either a self-hosted base or a cloud key.
   if (['firecrawl', 'crw'].includes(ws.provider) && !ws.apiBase?.trim() && !hasKey) return false
   if (ws.provider === 'google-pse' && (!hasKey || !ws.googlePseId?.trim())) return false
@@ -153,6 +153,8 @@ export const useConfigStore = defineStore('config', () => {
           searchLanguage: serverConfig.value.webSearchSearchLanguage as any,
           tavilyAdvancedSearch: serverConfig.value.tavilyAdvancedSearch,
           tavilySearchTopic: serverConfig.value.tavilySearchTopic as any,
+          // Private to the server: NUXT_SEARCH_API_RESOLVE_LINKS
+          searchApiResolveLinks: undefined as boolean | undefined,
           googlePseId: serverConfig.value.googlePseId,
           apiKey: '******',
           apiBase: undefined,

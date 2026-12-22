@@ -123,6 +123,13 @@ it('accepts TinyFish as the Agent turn search provider', () => {
   )
 })
 
+it('accepts SearchApi as the Agent turn search provider', () => {
+  assert.equal(
+    agentTurnRequestSchema.parse({ ...turn, searchProvider: 'searchapi' }).searchProvider,
+    'searchapi',
+  )
+})
+
 it('keeps newest reasoning metadata whole within the history budget and accepts older text-only turns', () => {
   const assistant = (id: string, encryptedContent: string): AssistantThreadMessage => ({
     id,

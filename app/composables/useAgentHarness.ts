@@ -320,7 +320,9 @@ export function useAgentHarness(notifyWarning?: (message: string) => void): Agen
     const missingAi = isAiApiKeyRequired(ai.provider) && !ai.apiKey?.trim()
     const missingSearch =
       !webSearch.apiKey?.trim() &&
-      (['tavily', 'serply', 'exa', 'tinyfish', 'google-pse'].includes(webSearch.provider) ||
+      (['tavily', 'serply', 'searchapi', 'exa', 'tinyfish', 'google-pse'].includes(
+        webSearch.provider,
+      ) ||
         (['firecrawl', 'crw'].includes(webSearch.provider) && !webSearch.apiBase?.trim()))
     const missingKey = missingAi
       ? missingSearch

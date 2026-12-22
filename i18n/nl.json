@@ -150,6 +150,11 @@
         "serply": {
           "help": "Zoeken op het web via de Serply API (Google-resultaten). Vereist een API-sleutel; vraag er een aan op {0}."
         },
+        "searchapi": {
+          "help": "Zoeken op het web via SearchApi (resultaten van Google en Google Nieuws). Vereist een API-sleutel; vraag er een aan op {0}.",
+          "resolveLinks": "Google-links omzetten",
+          "resolveLinksHelp": "Vervang doorverwijzingen van Google door het adres van de uitgever. Staat standaard uit omdat het tot 30 seconden extra per zoekopdracht kan kosten; als dit uit staat, kunnen bronnen google.com-links tonen en zijn uitgesloten sites lastiger te filteren."
+        },
         "exa": {
           "help": "Alleen beschikbaar in servermodus. Zoek op het web met Exa en lees pagina's wanneer nodig. Een API-sleutel is verplicht; haal er een op via {0}."
         },

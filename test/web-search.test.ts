@@ -433,6 +433,7 @@ it(
       'google-pse',
       'youcom',
       'serply',
+      'searchapi',
       'exa',
       'keenable',
       'tinyfish',
@@ -1383,5 +1384,338 @@ describe('tinyfish provider', () => {
     await assert.rejects(search, { name: 'AbortError' })
     await assert.rejects(read, { name: 'AbortError' })
     assert.equal(pending.mock.callCount(), 2)
+  })
+})
+
+describe('searchapi provider', () => {
+  const goto = (n: number) => `https://www.google.com/goto?url=token-${n}`
+
+  function mockSearchApi(
+    search: Record<string, unknown> | (() => Response),
+    resolve?: (body: { results: { link_token: string; id: string }[] }) => Response,
+  ) {
+    const previous = globalThis.fetch
+    const requests: { url: URL; init?: RequestInit }[] = []
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = new URL(String(input))
+      requests.push({ url, init })
+      if (url.searchParams.get('engine') === 'google_resolve') {
+        assert.ok(resolve, 'unexpected resolve request')
+        return resolve(JSON.parse(String(init?.body)))
+      }
+      return typeof search === 'function' ? search() : Response.json(search)
+    }) as typeof fetch
+    return { requests, restore: () => (globalThis.fetch = previous) }
+  }
+
+  it('maps time, dates, language and news to SearchApi parameters', () => {
+    assert.deepEqual(
+      buildSearchFilters('searchapi', { timeRange: 'week', lang: 'zh', includeDomains: ['a.com'] }),
+      {
+        google: {},
+        firecrawl: {},
+        tavily: {},
+        searchapi: { engine: 'google', time_period: 'last_week', lr: 'lang_zh-CN' },
+        limitations: [],
+      },
+    )
+    const dated = buildSearchFilters('searchapi', {
+      startDate: '2024-01-01',
+      endDate: '2024-02-01',
+      timeRange: 'year',
+    })
+    assert.deepEqual(dated.searchapi, {
+      engine: 'google',
+      time_period_min: '01/01/2024',
+      time_period_max: '02/01/2024',
+    })
+    const news = buildSearchFilters('searchapi', { intent: 'news', lang: 'ko' })
+    assert.deepEqual(news.searchapi, { engine: 'google_news' })
+    assert.deepEqual(news.limitations, ['language'])
+  })
+
+  it('sends a Bearer key and a site clause, never num, and trims to maxResults', async () => {
+    const mock = mockSearchApi({
+      organic_results: Array.from({ length: 10 }, (_, index) => ({
+        title: `Result ${index}`,
+        link: `https://example.com/${index}`,
+        domain: 'example.com',
+        snippet: `Snippet ${index}`,
+        ...(index === 0 ? { date: 'Jan 31, 2024' } : {}),
+      })),
+    })
+    try {
+      const results = await searchWeb({ provider: 'searchapi', apiKey: 'test-only' }, 'nuxt', {
+        includeDomains: ['example.com', 'nuxt.com'],
+        maxResults: 3,
+      })
+      assert.equal(mock.requests.length, 1)
+      const { url, init } = mock.requests[0]!
+      assert.equal(url.origin + url.pathname, 'https://www.searchapi.io/api/v1/search')
+      assert.equal(url.searchParams.get('engine'), 'google')
+      assert.equal(url.searchParams.get('q'), 'nuxt (site:example.com OR site:nuxt.com)')
+      assert.equal(url.searchParams.has('num'), false)
+      // Only headers that SearchApi's CORS preflight allows: Client Mode calls it from the browser.
+      assert.deepEqual(init?.headers, {
+        Authorization: 'Bearer test-only',
+        Accept: 'application/json',
+      })
+      assert.equal(init?.redirect, 'error')
+      assert.equal(results.length, 3)
+      assert.deepEqual(results[0], {
+        content: 'Snippet 0',
+        sourceType: 'search-result',
+        url: 'https://example.com/0',
+        title: 'Result 0',
+        publishedAt: 'Jan 31, 2024',
+      })
+      assert.equal('publishedAt' in results[1]!, false)
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('resolves goto redirects in one batch and keeps the redirect when a token stays unresolved', async () => {
+    let batch: { link_token: string; id: string }[] = []
+    const mock = mockSearchApi(
+      {
+        organic_results: [
+          { title: 'Direct', link: 'https://direct.example/a', snippet: 'a' },
+          { title: 'News', link: goto(1), link_token: 't1', snippet: 'b', iso_date: '2026-12-21' },
+          { title: 'Pending', link: goto(2), link_token: 't2', snippet: 'c' },
+          { title: 'Unsafe', link: goto(3), link_token: 't3', snippet: 'd' },
+        ],
+      },
+      (body) => {
+        batch = body.results
+        return Response.json({
+          results: [
+            { id: '1', link: 'https://www.reuters.com/story' },
+            { id: '2', link_token: 't2' },
+            { id: '3', link: 'javascript:alert(1)' },
+            // Neither may land on the first row: Number('') and Number(' ') are 0.
+            { id: '', link: 'https://wrong.example/blank' },
+            { id: ' ', link: 'https://wrong.example/space' },
+            { link: 'https://wrong.example/missing' },
+          ],
+        })
+      },
+    )
+    try {
+      const results = await searchWeb(
+        { provider: 'searchapi', apiKey: 'k', searchApiResolveLinks: true },
+        'q',
+        {
+          maxResults: 10,
+        },
+      )
+      assert.deepEqual(batch, [
+        { link_token: 't1', id: '1' },
+        { link_token: 't2', id: '2' },
+        { link_token: 't3', id: '3' },
+      ])
+      const resolveRequest = mock.requests[1]!
+      assert.equal(resolveRequest.init?.method, 'POST')
+      assert.equal(resolveRequest.init?.redirect, 'error')
+      assert.equal(
+        (resolveRequest.init?.headers as Record<string, string>).Authorization,
+        'Bearer k',
+      )
+      assert.deepEqual(
+        results.map((r) => r.url),
+        ['https://direct.example/a', 'https://www.reuters.com/story', goto(2), goto(3)],
+      )
+      assert.equal(results[1]!.publishedAt, '2026-12-21')
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('keeps redirects when resolution fails and by default', async () => {
+    const rows = { organic_results: [{ link: goto(1), link_token: 't1', snippet: 'a' }] }
+    let mock = mockSearchApi(rows, () => new Response('Bad gateway', { status: 502 }))
+    try {
+      const results = await searchWeb(
+        { provider: 'searchapi', apiKey: 'k', searchApiResolveLinks: true },
+        'q',
+      )
+      assert.deepEqual(
+        results.map((r) => r.url),
+        [goto(1)],
+      )
+    } finally {
+      mock.restore()
+    }
+    mock = mockSearchApi(rows)
+    try {
+      const results = await searchWeb({ provider: 'searchapi', apiKey: 'k' }, 'q')
+      assert.deepEqual(
+        results.map((r) => r.url),
+        [goto(1)],
+      )
+      assert.equal(mock.requests.length, 1)
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('stops waiting for slow link resolution and keeps the redirects', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const deadlines: number[] = []
+    const realTimeout = AbortSignal.timeout
+    const resolveDeadline = new AbortController()
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+      deadlines.push(ms)
+      return ms === 30_000 ? resolveDeadline.signal : realTimeout.call(AbortSignal, ms)
+    })
+    const previous = globalThis.fetch
+    globalThis.fetch = (async (input: any) => {
+      if (!String(input).includes('engine=google_resolve'))
+        return Response.json({
+          organic_results: [{ link: goto(1), link_token: 't1', snippet: 'a' }],
+        })
+      queueMicrotask(() => resolveDeadline.abort(new DOMException('Timed out', 'TimeoutError')))
+      return new Promise<Response>(() => {})
+    }) as typeof fetch
+    try {
+      const results = await searchWeb(
+        { provider: 'searchapi', apiKey: 'k', searchApiResolveLinks: true },
+        'q',
+      )
+      assert.deepEqual(
+        results.map((r) => r.url),
+        [goto(1)],
+      )
+      assert.ok(deadlines.includes(30_000))
+    } finally {
+      globalThis.fetch = previous
+    }
+  })
+
+  it('drops unreadable direct links and clamps maxResults', async () => {
+    const mock = mockSearchApi({
+      organic_results: [
+        { link: 'javascript:alert(1)', snippet: 'script' },
+        { link: 'https://user:pass@example.com/', snippet: 'credentials' },
+        { link: 42, snippet: 'not a string' },
+        ...Array.from({ length: 7 }, (_, index) => ({
+          link: `https://example.com/${index}`,
+          snippet: `Snippet ${index}`,
+        })),
+      ],
+    })
+    try {
+      for (const [maxResults, count] of [
+        [-2, 1],
+        [0, 1],
+        [2.9, 2],
+        [Number.NaN, 5],
+        [Number.POSITIVE_INFINITY, 5],
+        [undefined, 5],
+      ] as const) {
+        const results = await searchWeb({ provider: 'searchapi', apiKey: 'k' }, 'q', { maxResults })
+        assert.equal(results.length, count, `maxResults ${maxResults}`)
+        assert.equal(results[0]!.url, 'https://example.com/0')
+      }
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('keeps the API key out of errors', async () => {
+    const mock = mockSearchApi(() =>
+      Response.json({ error: 'Key secret-key was refused.' }, { status: 401 }),
+    )
+    try {
+      await assert.rejects(
+        () => searchWeb({ provider: 'searchapi', apiKey: 'secret-key' }, 'q'),
+        (error: Error) =>
+          /Key \[redacted\] was refused/.test(error.message) &&
+          !String((error.cause as Error).message).includes('secret-key'),
+      )
+      await assert.rejects(
+        () => searchWeb({ provider: 'searchapi', apiKey: 'secret\nkey' }, 'q'),
+        /^Error: SearchApi API key has invalid characters$/,
+      )
+      assert.equal(mock.requests.length, 1)
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('re-checks domain filters on the publisher host, including unresolved redirects', async () => {
+    const mock = mockSearchApi(
+      {
+        organic_results: [
+          { link: 'https://docs.nuxt.com/a', snippet: 'direct match' },
+          { link: 'https://elsewhere.example/b', snippet: 'direct miss' },
+          { link: goto(2), link_token: 't2', domain: 'nuxt.com', snippet: 'goto with domain' },
+          { link: goto(3), link_token: 't3', domain: 'google.com', snippet: 'goto miss' },
+          { link: goto(4), link_token: 't4', snippet: 'goto without domain' },
+          { link: goto(5), link_token: 't5', snippet: 'resolved news row' },
+        ],
+      },
+      () => Response.json({ results: [{ id: '5', link: 'https://nuxt.com/blog/v4' }] }),
+    )
+    try {
+      const results = await searchWeb(
+        { provider: 'searchapi', apiKey: 'k', searchApiResolveLinks: true },
+        'q',
+        {
+          includeDomains: ['nuxt.com'],
+          maxResults: 10,
+        },
+      )
+      assert.deepEqual(
+        results.map((r) => r.content),
+        ['direct match', 'goto with domain', 'resolved news row'],
+      )
+      assert.equal(results[2]!.url, 'https://nuxt.com/blog/v4')
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('treats the no-results error as empty and surfaces other API errors', async () => {
+    await assert.rejects(
+      () => searchWeb({ provider: 'searchapi' }, 'query'),
+      /SearchApi API key not set/,
+    )
+    for (const body of [
+      { error: "Google didn't return any results." },
+      { search_metadata: { status: 'Success' } },
+      { organic_results: [{ title: 'No link', snippet: 'orphan' }, { link: 'https://e.com' }] },
+    ]) {
+      const mock = mockSearchApi(body)
+      try {
+        assert.deepEqual(
+          await searchWeb({ provider: 'searchapi', apiKey: 'test-only' }, 'query'),
+          [],
+        )
+      } finally {
+        mock.restore()
+      }
+    }
+    for (const [response, pattern] of [
+      [
+        () => Response.json({ error: 'Invalid API key.' }, { status: 401 }),
+        /SearchApi Error: Invalid API key\./,
+      ],
+      [
+        () => Response.json({ error: 'Unsupported parameter.' }),
+        /SearchApi Error: Unsupported parameter\./,
+      ],
+      [() => new Response('Bad gateway', { status: 502 }), /SearchApi Error: HTTP 502/],
+    ] as const) {
+      const mock = mockSearchApi(response)
+      try {
+        await assert.rejects(
+          () => searchWeb({ provider: 'searchapi', apiKey: 'test-only' }, 'query'),
+          pattern,
+        )
+      } finally {
+        mock.restore()
+      }
+    }
   })
 })

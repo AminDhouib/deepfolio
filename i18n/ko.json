@@ -150,6 +150,11 @@
         "serply": {
           "help": "Serply API를 통한 웹 검색(Google 결과). API 키가 필요하며 {0}에서 발급받을 수 있습니다."
         },
+        "searchapi": {
+          "help": "SearchApi를 통한 웹 검색(Google 웹 및 Google 뉴스 결과). API 키가 필요하며 {0}에서 발급받을 수 있습니다.",
+          "resolveLinks": "Google 링크 변환",
+          "resolveLinksHelp": "Google 리디렉션 링크를 원본 사이트 주소로 바꿉니다. 검색마다 최대 30초가 추가될 수 있어 기본값은 꺼짐입니다. 꺼져 있으면 출처에 google.com 링크가 표시될 수 있고 제외한 사이트를 걸러내기 어려워집니다."
+        },
         "exa": {
           "help": "서버 모드에서만 지원됩니다. Exa로 웹을 검색하고 필요할 때 페이지 본문을 읽습니다. API 키가 필요하며 {0}에서 발급받을 수 있습니다."
         },

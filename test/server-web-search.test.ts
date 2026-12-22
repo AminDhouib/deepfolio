@@ -333,3 +333,61 @@ it('shares TinyFish key rotation across search and page reading and cools keys o
     rmSync(cacheRoot, { recursive: true, force: true })
   }
 })
+
+it('rotates SearchApi keys, cools them only for HTTP 401 and 403, and resolves redirects only when enabled', async () => {
+  const previous = globalThis.fetch
+  const previousCwd = process.cwd()
+  const cacheRoot = mkdtempSync(path.join(tmpdir(), 'searchapi-keypool-test-'))
+  const keys: (string | null)[] = []
+  let response = () =>
+    Response.json({
+      organic_results: [
+        { link: 'https://www.google.com/goto?url=x', link_token: 't', snippet: 'Result' },
+      ],
+    })
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input))
+    assert.equal(url.origin + url.pathname, 'https://www.searchapi.io/api/v1/search')
+    if (url.searchParams.get('engine') === 'google_resolve')
+      return Response.json({ results: [{ id: '0', link: 'https://nuxt.com/docs' }] })
+    keys.push(new Headers(init?.headers).get('Authorization'))
+    return response()
+  }
+  process.chdir(cacheRoot)
+  try {
+    const search = createServerWebSearch(config('test-key-one, test-key-two', 'searchapi'))
+    const [result] = await search('Nuxt', {})
+    assert.equal(result?.url, 'https://www.google.com/goto?url=x')
+    await search('Nuxt', {})
+    assert.deepEqual(keys, ['Bearer test-key-one', 'Bearer test-key-two'])
+    // Compared case-insensitively, whether Nuxt keeps the string or parses a boolean.
+    for (const [value, link] of [
+      [true, 'https://nuxt.com/docs'],
+      [' True ', 'https://nuxt.com/docs'],
+      [false, 'https://www.google.com/goto?url=x'],
+      ['no', 'https://www.google.com/goto?url=x'],
+    ] as const) {
+      const configured = createServerWebSearch({
+        ...config('test-key-one, test-key-two', 'searchapi'),
+        searchApiResolveLinks: value,
+      } as RuntimeConfig)
+      assert.equal((await configured('Nuxt', {}))[0]?.url, link, `value ${value}`)
+    }
+    response = () => Response.json({ error: 'Unsupported parameter.' })
+    for (let index = 0; index < 10; index++) {
+      await assert.rejects(() => search('Nuxt', {}), /Unsupported parameter/)
+    }
+    response = () => Response.json({ error: 'Invalid API key.' }, { status: 401 })
+    for (let index = 0; index < 10; index++) {
+      await assert.rejects(() => search('Nuxt', {}), /Invalid API key/)
+    }
+    const requestCount = keys.length
+    await assert.rejects(() => search('Nuxt', {}), /No active SearchApi API keys available/)
+    assert.equal(keys.length, requestCount)
+  } finally {
+    globalThis.fetch = previous
+    process.chdir(previousCwd)
+    rmSync(cacheRoot, { recursive: true, force: true })
+    await getApiKeyPool('searchapi', 'test-key-one, test-key-two').flush()
+  }
+})

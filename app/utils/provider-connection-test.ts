@@ -1,4 +1,5 @@
 import { KEENABLE_API_BASE } from '~~/lib/core/keenable-search'
+import { SEARCHAPI_SEARCH_URL } from '~~/lib/core/searchapi-search'
 import { TINYFISH_CLIENT_NAME, TINYFISH_SEARCH_ENDPOINT } from '~~/lib/core/tinyfish-search'
 import { resolveWebSearchApiBase, TAVILY_API_BASE } from '~~/lib/core/web-search'
 import type { ConfigAi, ConfigWebSearch } from '~~/shared/types/config'
@@ -156,6 +157,15 @@ export async function testSearchConnection(
       return run(`https://api.serply.io/v1/search?${params}`, {
         headers: { 'X-Api-Key': key, Accept: 'application/json' },
       })
+    }
+    case 'searchapi': {
+      if (!key) return fail('missingFields')
+      const params = new URLSearchParams({ engine: 'google', q: TEST_QUERY })
+      return run(
+        `${SEARCHAPI_SEARCH_URL}?${params}`,
+        { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } },
+        (data) => !!asRecord(data.search_metadata),
+      )
     }
     case 'keenable':
       return run(
