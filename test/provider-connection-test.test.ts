@@ -121,6 +121,11 @@ describe('search connection test', () => {
       auth: ['x-keenable-title', 'deepfolio'],
       body: { max_results: 1 },
     },
+    {
+      config: { provider: 'tinyfish', apiKey: 'key' },
+      url: 'https://api.search.tinyfish.ai/?query=example.com',
+      auth: ['x-api-key', 'key'],
+    },
   ]
   for (const { config, url, auth, body, response } of scenarios) {
     it(`sends one minimal probe for ${config.provider}${config.apiKey ? ' with a key' : ''}`, async () => {
