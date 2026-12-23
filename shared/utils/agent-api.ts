@@ -33,6 +33,7 @@ export const searchProviderSchema = z.enum([
   'keenable',
   'exa',
   'webrouter',
+  'tinyfish',
 ] as const satisfies readonly ConfigWebSearchProvider[])
 
 export const SERVER_TOOL_NAMES = [

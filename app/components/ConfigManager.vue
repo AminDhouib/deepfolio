@@ -255,6 +255,14 @@
       _help: t('settings.webSearch.providers.keenable.help'),
       link: 'https://docs.keenable.ai/api-keys',
     },
+    {
+      label: 'TinyFish',
+      value: 'tinyfish',
+      help: 'settings.webSearch.providers.tinyfish.help',
+      // Only kept for easy reference in i18n Ally
+      _help: t('settings.webSearch.providers.tinyfish.help'),
+      link: 'https://agent.tinyfish.ai/api-keys',
+    },
   ])
   const tavilySearchTopicOptions = ['general', 'news', 'finance']
   const selectedAiProvider = computed(() =>

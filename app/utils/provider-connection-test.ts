@@ -1,4 +1,5 @@
 import { KEENABLE_API_BASE } from '~~/lib/core/keenable-search'
+import { TINYFISH_CLIENT_NAME, TINYFISH_SEARCH_ENDPOINT } from '~~/lib/core/tinyfish-search'
 import { resolveWebSearchApiBase, TAVILY_API_BASE } from '~~/lib/core/web-search'
 import type { ConfigAi, ConfigWebSearch } from '~~/shared/types/config'
 import { abortable, isTimeoutError, throwIfAborted } from '~~/shared/utils/abort'
@@ -161,6 +162,16 @@ export async function testSearchConnection(
         `${KEENABLE_API_BASE}/search${key ? '' : '/public'}`,
         post({ max_results: 1 }, key ? { 'X-API-Key': key } : { 'X-Keenable-Title': 'deepfolio' }),
       )
+    case 'tinyfish': {
+      if (!key) return fail('missingFields')
+      return run(`${TINYFISH_SEARCH_ENDPOINT}?${new URLSearchParams({ query: TEST_QUERY })}`, {
+        headers: {
+          Accept: 'application/json',
+          'X-API-Key': key,
+          'X-TF-Client-Name': TINYFISH_CLIENT_NAME,
+        },
+      })
+    }
     case 'context':
     case 'exa':
     case 'parallel':

@@ -1,8 +1,4 @@
-import {
-  buildContextFilters,
-  createContextReadSource,
-  searchWithContext,
-} from '~~/lib/core/context-search'
+import { buildContextFilters, createContextReadSource, searchWithContext } from '~~/lib/core/context-search'
 import { type ReadSourceFunction } from '~~/lib/core/read-source'
 import { buildExaFilters, createExaReadSource, searchWithExa } from '~~/lib/core/exa-search'
 import { requestFirecrawl } from '~~/lib/core/firecrawl-request'
@@ -13,6 +9,11 @@ import {
 } from '~~/lib/core/keenable-search'
 import { createRequestLimiter } from '~~/lib/core/rate-limit'
 import { createSearchRequestSignal, SEARCH_REQUEST_TIMEOUT_MS } from '~~/lib/core/search-request'
+import {
+  buildTinyFishFilters,
+  createTinyFishReadSource,
+  searchWithTinyFish,
+} from '~~/lib/core/tinyfish-search'
 import axios from 'axios'
 import type { Document, SearchResultWeb, SearchResultNews } from '@mendable/firecrawl-js'
 import type { TavilyExtractResponse, TavilySearchResponse } from '@tavily/core'
@@ -54,7 +55,7 @@ export type WebSearchConfig = {
   tavilySearchTopic?: 'general' | 'news' | 'finance'
   /**
    * Custom fetch implementation (server-only). Used to route Google PSE /
-   * You.com / Context / Serply / Keenable / Exa requests through an outbound proxy. The Axios
+   * You.com / Context / Serply / Keenable / Exa / TinyFish requests through an outbound proxy. The Axios
    * paths for Tavily and Firecrawl use `HTTP(S)_PROXY` instead. Never set in the browser.
    */
   fetch?: typeof fetch
@@ -205,6 +206,10 @@ export function buildSearchFilters(provider: ConfigWebSearchProvider, options: W
   if (provider === 'exa') {
     const { exa, limitations } = buildExaFilters(options)
     return { google: {}, firecrawl: {}, tavily: {}, exa, limitations }
+  }
+  if (provider === 'tinyfish') {
+    const { tinyfish, limitations } = buildTinyFishFilters(options)
+    return { google: {}, firecrawl: {}, tavily: {}, tinyfish, limitations }
   }
   if (provider === 'youcom' || provider === 'parallel' || provider === 'webrouter')
     return {
@@ -595,6 +600,8 @@ export async function searchWeb(
       return searchWithKeenable(config, query, options)
     case 'exa':
       return searchWithExa(config, query, options)
+    case 'tinyfish':
+      return searchWithTinyFish(config, query, options)
     case 'tavily':
     default:
       return searchWithTavily(config, query, options)
@@ -642,6 +649,7 @@ export function createReadSource(config: WebSearchConfig): ReadSourceFunction | 
   if (config.provider === 'context') return createContextReadSource(config)
   if (config.provider === 'keenable') return createKeenableReadSource(config)
   if (config.provider === 'exa') return createExaReadSource(config)
+  if (config.provider === 'tinyfish') return createTinyFishReadSource(config)
   if (config.provider === 'firecrawl')
     return async (url, { signal }) => {
       if (!url.trim()) throw new Error('URL cannot be empty')

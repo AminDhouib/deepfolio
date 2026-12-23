@@ -293,6 +293,7 @@ export function createWorkspaceAgentTransport(
           'parallel',
           'exa',
           'webrouter',
+          'tinyfish',
         ].includes(searchProvider),
         concurrencyLimit: normalizeConcurrencyLimit(publicConfig.webSearchConcurrencyLimit),
       },

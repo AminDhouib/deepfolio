@@ -3,6 +3,7 @@ import { createSearchRequestSignal } from '~~/lib/core/search-request'
 import type { WebSearchConfig, WebSearchOptions } from '~~/lib/core/web-search'
 import type { WebSearchResult } from '~~/shared/types/types'
 import { abortable, createAbortError, isAbortError, isTimeoutError } from '~~/shared/utils/abort'
+import { getSearchFailureReason } from '~~/shared/utils/search-failure'
 import { isReadableUrl } from '~~/shared/utils/source-url'
 import type { SearchLimitation } from '~~/shared/utils/search-plan'
 
@@ -82,7 +83,11 @@ async function requestContext(
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) throw contextAbortError(signal)
     // Transport diagnostics can include the Authorization header or escaped credentials.
-    throw new TypeError('Context.dev request failed')
+    const reason = getSearchFailureReason(error)
+    const failure = new TypeError('Context.dev request failed')
+    if (reason === 'network') Object.assign(failure, { code: 'ERR_NETWORK' })
+    if (reason === 'timeout') Object.assign(failure, { code: 'ETIMEDOUT' })
+    throw failure
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined)
@@ -107,9 +112,7 @@ export async function searchWithContext(
 ): Promise<WebSearchResult[]> {
   const count = options.maxResults ?? 5
   if (!query.trim() || [...query.trim()].length > 500) throw new ContextQueryError()
-  if (!Number.isInteger(count) || count < 1)
-    throw new Error('Context.dev result count must be a positive integer')
-  const maxResults = Math.min(count, 100)
+  const maxResults = Number.isFinite(count) ? Math.min(Math.max(Math.trunc(count), 1), 100) : 5
   const data = await requestContext(
     config,
     'search',
@@ -121,7 +124,7 @@ export async function searchWithContext(
     },
     createSearchRequestSignal(options.signal),
   )
-  if ((data.partial !== undefined && data.partial !== false) || !Array.isArray(data.results))
+  if (!Array.isArray(data.results))
     throw new Error('Context.dev returned incomplete or invalid search results')
   return data.results
     .flatMap<WebSearchResult>((value) => {

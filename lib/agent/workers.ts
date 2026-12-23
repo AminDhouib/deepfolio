@@ -1,4 +1,3 @@
-import { ContextQueryError } from '~~/lib/core/context-search'
 import {
   processSearchResult,
   searchResultTypeSchema,
@@ -659,14 +658,11 @@ async function* runEvidenceWorker(
     }
     outcome.status = 'error'
     if (searchingWeb) outcome.searchFailureReason = getSearchFailureReason(error)
-    outcome.error =
-      error instanceof ContextQueryError
-        ? error.message
-        : outcome.searchFailureReason
-          ? searchFailureMessages[outcome.searchFailureReason]
-          : searchingWeb
-            ? 'The search provider request failed.'
-            : (timeoutMessage ?? getStreamErrorMessage({ error }))
+    outcome.error = outcome.searchFailureReason
+      ? searchFailureMessages[outcome.searchFailureReason]
+      : searchingWeb
+        ? 'The search provider request failed.'
+        : (timeoutMessage ?? getStreamErrorMessage({ error }))
     yield {
       type: 'worker_error',
       nodeId,

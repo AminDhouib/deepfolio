@@ -133,7 +133,7 @@
           "searchTopicHelp": "搜索特定领域的信息，获得更精确的结果。默认为“通用” (general)。"
         },
         "context": {
-          "help": "通过与查询相关的 Highlights 搜索网页，并按需读取页面。需要在 {0} 获取 API key。"
+          "help": "仅支持服务端模式。通过与查询相关的 Highlights 搜索网页，并按需读取页面。需要在 {0} 获取 API key。"
         },
         "google-pse": {
           "title": "Google PSE",
@@ -155,6 +155,9 @@
         },
         "exa": {
           "help": "仅支持服务端模式。通过 Exa 搜索网页并按需读取页面正文。需要 API 密钥，可在 {0} 获取。"
+        },
+        "tinyfish": {
+          "help": "通过 TinyFish 的 TinySearch 搜索网页，并通过 TinyFetch 按需读取页面正文。需要 API 密钥，可在 {0} 获取。"
         },
         "webrouter": {
           "help": "仅限服务端模式。通过你自行运行的 WebRouter MCP 服务器进行搜索和来源读取，配置说明见 {0}。无需任何密钥即可使用 WebRouter 的免密钥后端；若该服务器上配置了密钥，则改用对应后端。"

@@ -27,8 +27,9 @@ function validateAiConfig(ai: Config['ai']) {
 
 function validateWebSearchConfig(ws: Config['webSearch']) {
   const hasKey = !!ws.apiKey?.trim()
-  if (['parallel', 'context', 'exa', 'webrouter'].includes(ws.provider)) return false
-  if (['tavily', 'serply'].includes(ws.provider) && !hasKey) return false
+  if (['parallel', 'context', 'exa', 'webrouter'].includes(ws.provider))
+    return false
+  if (['tavily', 'serply', 'tinyfish'].includes(ws.provider) && !hasKey) return false
   // Firecrawl-compatible providers accept either a self-hosted base or a cloud key.
   if (['firecrawl', 'crw'].includes(ws.provider) && !ws.apiBase?.trim() && !hasKey) return false
   if (ws.provider === 'google-pse' && (!hasKey || !ws.googlePseId?.trim())) return false
