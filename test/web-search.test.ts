@@ -421,7 +421,7 @@ it('passes cancellation to Tavily search and extraction HTTP requests', async (t
 })
 
 it(
-  'bounds all six slow search requests and preserves caller cancellation',
+  'bounds slow search requests and preserves caller cancellation',
   { timeout: 3000 },
   async (t) => {
     const previousAdapter = axios.defaults.adapter
@@ -434,6 +434,7 @@ it(
       'youcom',
       'serply',
       'exa',
+      'context',
       'keenable',
     ] as const) {
       for (const phase of ['headers', 'body', 'caller'] as const) {
@@ -474,7 +475,8 @@ it(
           const manual = phase === 'caller'
           const reason = new DOMException('test', manual ? 'AbortError' : 'TimeoutError')
           const rejected = assert.rejects(search, (error: unknown) => {
-            assert.equal(error, reason, `${provider}/${phase}`)
+            if (provider === 'context') assert.equal((error as Error).name, reason.name)
+            else assert.equal(error, reason, `${provider}/${phase}`)
             assert.equal(getSearchFailureReason(error), manual ? undefined : 'timeout')
             return true
           })
