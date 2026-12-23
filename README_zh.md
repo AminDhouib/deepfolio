@@ -178,17 +178,21 @@ Parallel 仅支持服务端模式，包括后续研究。由于浏览器无法�
 
 ### WebRouter（仅服务端模式）
 
-[WebRouter](https://github.com/Nimbleway/webrouter) 是一个开源 Python 库，会把搜索和页面读取路由到它持有密钥的后端；没有任何密钥时也能通过免密钥后端工作。DeepFolio 通过 Streamable HTTP 连接你自行运行的 WebRouter MCP 服务器。在 DeepFolio 旁启动一个（需要 [uv](https://docs.astral.sh/uv/)）：
+[WebRouter](https://github.com/Nimbleway/webrouter) 通过自行运行的 MCP 服务器提供搜索和页面读取，DeepFolio 使用 Streamable HTTP 连接它。要在运行 DeepFolio 的同一台主机上免密钥试用，请安装 [uv](https://docs.astral.sh/uv/)，然后使用空的主目录和工作目录启动 WebRouter。这样可以避免使用继承的凭据、本地 `.env` 文件或之前记住的 `.env` 文件。
 
 ```bash
-uvx --from "webrouter[mcp]" web-router-mcp --transport http
+webrouter_home=$(mktemp -d) && (
+  cd "$webrouter_home" &&
+  env -i HOME="$webrouter_home" PATH="$PATH" uvx --from "webrouter[mcp]" web-router-mcp --transport http
+)
 ```
 
-然后在服务端部署中设置：
+在 DeepFolio 服务端部署中设置以下变量。如果复制了 `.env.example`，请清空其中的示例搜索密钥。研究功能仍需照常配置 AI 提供商。
 
 ```bash
 NUXT_PUBLIC_SERVER_MODE=true
 NUXT_PUBLIC_WEB_SEARCH_PROVIDER=webrouter
+NUXT_WEB_SEARCH_API_KEY=
 # 可选；以下为默认值
 NUXT_WEB_SEARCH_API_BASE=http://127.0.0.1:8000/mcp
 ```
