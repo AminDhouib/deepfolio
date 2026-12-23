@@ -1,4 +1,8 @@
-import { buildContextFilters, createContextReadSource, searchWithContext } from '~~/lib/core/context-search'
+import {
+  buildContextFilters,
+  createContextReadSource,
+  searchWithContext,
+} from '~~/lib/core/context-search'
 import { type ReadSourceFunction } from '~~/lib/core/read-source'
 import { buildExaFilters, createExaReadSource, searchWithExa } from '~~/lib/core/exa-search'
 import { requestFirecrawl } from '~~/lib/core/firecrawl-request'
