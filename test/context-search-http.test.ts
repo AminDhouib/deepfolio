@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
+import { getSearchFailureReason } from '../shared/utils/search-failure.ts'
 import type { RuntimeConfig } from 'nuxt/schema'
 import { testSearchConnection } from '../app/utils/provider-connection-test.ts'
 import { runSearchWorker } from '../lib/agent/workers.ts'
@@ -167,7 +168,9 @@ it('Context native search keeps usable rows after malformed neighbors and uses p
         { ...row, content: 'Evidence', sourceType: 'search-result', highlights: undefined },
       ].map(({ highlights, ...value }) => value),
     )
-    for (const payload of [{ partial: true, results: [row] }, { results: null }]) {
+    f.set({ partial: true, results: [null, row] })
+    assert.equal((await f.search('evidence', {}))[0]?.content, 'Evidence')
+    for (const payload of [{ results: null }]) {
       f.set(payload)
       await assert.rejects(() => f.search('evidence', {}), /incomplete|invalid/)
     }
@@ -291,7 +294,7 @@ it('Context validates whole Unicode queries without silent truncation and expose
     ))
       events.push(event)
     const failure = events.find((event) => event.type === 'worker_error')
-    assert.match(failure!.message, /1–500.*shorter/i)
+    assert.equal(failure!.message, 'The search provider request failed.')
     assert.equal(events.at(-1)?.type, 'worker_complete')
     assert.equal(f.requests.length, count)
   } finally {
@@ -372,6 +375,60 @@ it('Context native server entrypoint rotates keys, disables only key failures an
     assert.equal(f.requests.length, count)
   } finally {
     await getApiKeyPool('context', 'key-one,key-two').flush()
+    globalThis.fetch = originalFetch
+    process.chdir(originalCwd)
+    rmSync(temporary, { recursive: true, force: true })
+    await f.close()
+  }
+})
+
+
+it('Context clamps native result counts and preserves safe transport classifications without credentials', async () => {
+  const f = await fixture()
+  try {
+    for (const [requested, expected] of [[0, 1], [-4, 1], [1.8, 1], [NaN, 5], [Infinity, 5], [200, 100]]) {
+      await f.search('evidence', { maxResults: requested })
+      assert.equal(f.requests.at(-1)!.body.numResults, expected)
+    }
+    const secret = 'synthetic-context-secret-\"quoted\"'
+    for (const [code, reason] of [['ENOTFOUND', 'network'], ['ECONNREFUSED', 'network'], ['UND_ERR_CONNECT_TIMEOUT', 'timeout'], ['UND_ERR_BODY_TIMEOUT', 'timeout'], ['untrusted-code-' + secret, undefined]] as const) {
+      const failure = Object.assign(new TypeError('Bearer ' + secret), { cause: Object.assign(new Error(JSON.stringify(secret)), { code }) })
+      const search = createWebSearch({ provider: 'context', apiKey: secret, fetch: async () => { throw failure } })
+      for (const operation of [() => search('evidence', {}), () => search.readSource!(sourceUrl, {})]) {
+        await assert.rejects(operation, (error: Error) => {
+          assert.equal(getSearchFailureReason(error), reason)
+          assert.equal(error.cause, undefined)
+          assert.equal(JSON.stringify(error).includes(secret), false)
+          assert.equal(error.stack?.includes(secret), false)
+          assert.equal(String(error).includes(secret), false)
+          return true
+        })
+      }
+    }
+  } finally { await f.close() }
+})
+
+it('Context native server readSource rotates keys without disabling valid page-failure keys', async () => {
+  const f = await fixture()
+  const originalFetch = globalThis.fetch
+  const originalCwd = process.cwd()
+  const temporary = mkdtempSync(path.join(tmpdir(), 'context-read-http-'))
+  globalThis.fetch = f.fetch
+  process.chdir(temporary)
+  try {
+    const search = createServerWebSearch({ public: { webSearchProvider: 'context' }, webSearchApiKey: 'read-one,read-two' } as RuntimeConfig)
+    for (const status of [429, 500]) {
+      f.set({ error: 'provider payload' }, status)
+      await assert.rejects(() => search.readSource!(sourceUrl, {}), /HTTP/)
+    }
+    f.set({ url: sourceUrl, markdown: { success: true, data: '# Evidence' } })
+    await search.readSource!(sourceUrl, {})
+    await search.readSource!(sourceUrl, {})
+    assert.deepEqual(f.requests.slice(-2).map(({ authorization }) => authorization), ['Bearer read-one', 'Bearer read-two'])
+    f.set({ url: sourceUrl, markdown: { success: true, data: '# Evidence' } }, 200, 100)
+    await assert.rejects(() => search.readSource!(sourceUrl, { signal: AbortSignal.timeout(10) }), { name: 'TimeoutError' })
+  } finally {
+    await getApiKeyPool('context', 'read-one,read-two').flush()
     globalThis.fetch = originalFetch
     process.chdir(originalCwd)
     rmSync(temporary, { recursive: true, force: true })
