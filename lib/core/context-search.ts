@@ -11,9 +11,11 @@ export const CONTEXT_API_BASE = 'https://api.context.dev/v1'
 
 class ContextHttpError extends Error {
   readonly status: number
-  constructor(status: number) {
+  readonly errorCode?: 'ACCESS_POLICY_DENIED'
+  constructor(status: number, errorCode?: 'ACCESS_POLICY_DENIED') {
     super(`Context.dev Error: HTTP ${status}`)
     this.status = status
+    this.errorCode = errorCode
   }
 }
 
@@ -24,13 +26,49 @@ export class ContextQueryError extends Error {
 }
 
 export function isContextKeyError(error: unknown) {
-  return error instanceof ContextHttpError && [401, 402, 403].includes(error.status)
+  return (
+    error instanceof ContextHttpError &&
+    [401, 402, 403].includes(error.status) &&
+    error.errorCode !== 'ACCESS_POLICY_DENIED'
+  )
 }
 
 function contextAbortError(signal?: AbortSignal) {
   return isTimeoutError(signal?.reason)
     ? new DOMException('Context.dev request timed out', 'TimeoutError')
     : createAbortError()
+}
+
+async function contextPolicyCode(response: Response, signal?: AbortSignal) {
+  const reader = response.body?.getReader()
+  if (!reader) return
+  const decoder = new TextDecoder()
+  const readSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(1000)])
+  let text = ''
+  let bytes = 0
+  try {
+    for (;;) {
+      const { done, value } = await abortable(reader.read(), readSignal)
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > 8192) return
+      text += decoder.decode(value, { stream: true })
+    }
+    const data: unknown = JSON.parse(text + decoder.decode())
+    if (
+      data &&
+      typeof data === 'object' &&
+      !Array.isArray(data) &&
+      'error_code' in data &&
+      data.error_code === 'ACCESS_POLICY_DENIED'
+    )
+      return 'ACCESS_POLICY_DENIED' as const
+  } catch {
+    if (signal?.aborted) throw contextAbortError(signal)
+  } finally {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
 }
 
 export function buildContextFilters(options: WebSearchOptions): {
@@ -90,8 +128,10 @@ async function requestContext(
     throw failure
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined)
-    throw new ContextHttpError(response.status)
+    const errorCode =
+      response.status === 403 ? await contextPolicyCode(response, signal) : undefined
+    if (response.status !== 403) await response.body?.cancel().catch(() => undefined)
+    throw new ContextHttpError(response.status, errorCode)
   }
   let data: unknown
   try {
