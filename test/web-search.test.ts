@@ -1170,6 +1170,8 @@ describe('tinyfish provider', () => {
               { url: 'https://example.org/post', title: '', snippet: 'Second' },
               { url: 'https://example.org/empty', snippet: ' ' },
               { url: 'ftp://example.org/file', snippet: 'Not web' },
+              { url: 'https://user:pass@example.org/secret', snippet: 'Credentials' },
+              { url: 'https://example.org/{{bad}}', snippet: 'Template' },
               { snippet: 'No URL' },
               null,
             ],
@@ -1232,6 +1234,14 @@ describe('tinyfish provider', () => {
       tinyfish: {},
       limitations: [],
     })
+    const oversizedDomains = Array.from({ length: 10 }, (_, i) => `${'a'.repeat(95)}${i}.example`)
+    assert.deepEqual(buildSearchFilters('tinyfish', { includeDomains: oversizedDomains }), {
+      google: {},
+      firecrawl: {},
+      tavily: {},
+      tinyfish: {},
+      limitations: ['domains'],
+    })
   })
 
   it('trims to the requested count and rejects bad input before fetching', async (t) => {
@@ -1280,6 +1290,20 @@ describe('tinyfish provider', () => {
       },
     )
     await assert.rejects(
+      searchWeb(
+        {
+          ...config,
+          fetch: reply({ error: { message: `${'a'.repeat(296)}test-key` } }, 401),
+        },
+        'query',
+      ),
+      (error: Error & { status?: number }) => {
+        assert.equal(error.status, 401)
+        assert.ok(!error.message.includes('test'))
+        return true
+      },
+    )
+    await assert.rejects(
       searchWeb({ ...config, fetch: async () => new Response('<html>', { status: 502 }) }, 'query'),
       { message: /HTTP 502$/, status: 502 },
     )
@@ -1301,6 +1325,7 @@ describe('tinyfish provider', () => {
         const headers = new Headers(init?.headers)
         assert.equal(input, 'https://api.fetch.tinyfish.ai')
         assert.equal(init?.method, 'POST')
+        assert.equal(init?.redirect, 'error')
         assert.equal(headers.get('x-api-key'), 'test-key')
         assert.equal(headers.get('x-tf-client-name'), 'deepfolio')
         assert.deepEqual(JSON.parse(String(init?.body)), {
@@ -1324,6 +1349,22 @@ describe('tinyfish provider', () => {
     assert.equal(await read(url, {}), undefined)
     payload = { results: [{ url, text: null }], errors: [] }
     assert.equal(await read(url, {}), undefined)
+    payload = { results: [{ url, final_url: '', text: '# Fallback' }], errors: [] }
+    assert.deepEqual(await read(url, {}), {
+      url,
+      finalUrl: url,
+      content: '# Fallback',
+      sourceType: 'page',
+    })
+    for (const badFinalUrl of [
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      'https://user:pass@example.com/secret',
+      'not-a-url',
+    ]) {
+      payload = { results: [{ url, final_url: badFinalUrl, text: '# Blocked' }], errors: [] }
+      assert.equal(await read(url, {}), undefined)
+    }
 
     const readError = createReadSource({
       ...config,

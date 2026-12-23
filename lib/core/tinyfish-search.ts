@@ -4,6 +4,7 @@ import type { WebSearchConfig, WebSearchOptions } from '~~/lib/core/web-search'
 import type { WebSearchResult } from '~~/shared/types/types'
 import { abortable, throwIfAborted } from '~~/shared/utils/abort'
 import type { SearchLimitation } from '~~/shared/utils/search-plan'
+import { isReadableUrl } from '~~/shared/utils/source-url'
 
 /**
  * TinyFish search and page reading: TinySearch (`GET`) and TinyFetch (`POST`),
@@ -84,11 +85,13 @@ async function errorDetail(response: Response, signal: AbortSignal | undefined) 
   const nested = data?.error && typeof data.error === 'object' ? data.error : undefined
   const detail =
     (nested as { message?: unknown } | undefined)?.message ?? data?.message ?? data?.error
-  return typeof detail === 'string' ? detail.trim().slice(0, 300) : ''
+  return typeof detail === 'string' ? detail.trim() : ''
 }
 
 async function failed(label: string, response: Response, apiKey: string, signal?: AbortSignal) {
-  const detail = (await errorDetail(response, signal)).replaceAll(apiKey, '[redacted]')
+  const detail = (await errorDetail(response, signal))
+    .replaceAll(apiKey, '[redacted]')
+    .slice(0, 300)
   return new TinyFishHttpError(
     `TinyFish ${label} failed: HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
     response.status,
@@ -148,9 +151,9 @@ export async function searchWithTinyFish(
     throw new Error('TinyFish search failed: unexpected response shape')
   return (data.results as TinyFishSearchResult[])
     .flatMap<WebSearchResult>((r) => {
-      const url = typeof r?.url === 'string' ? r.url : ''
+      const url = typeof r?.url === 'string' ? r.url.trim() : ''
       const content = typeof r?.snippet === 'string' ? r.snippet.trim() : ''
-      if (!/^https?:\/\//i.test(url) || !content) return []
+      if (!isReadableUrl(url) || !content) return []
       return [
         {
           content,
@@ -190,9 +193,11 @@ export function createTinyFishReadSource(config: WebSearchConfig): ReadSourceFun
     // Per-URL failures (blocked, timeout, not found) arrive in `errors` with HTTP 200.
     const result = data?.results?.[0]
     if (!result || typeof result.text !== 'string' || !result.text.trim()) return undefined
+    const rawFinalUrl = typeof result.final_url === 'string' ? result.final_url.trim() : ''
+    if (rawFinalUrl && !isReadableUrl(rawFinalUrl)) return undefined
     return {
       url,
-      finalUrl: typeof result.final_url === 'string' && result.final_url ? result.final_url : url,
+      finalUrl: rawFinalUrl || url,
       ...(typeof result.title === 'string' && result.title ? { title: result.title } : {}),
       content: result.text,
       sourceType: 'page',

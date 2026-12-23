@@ -283,13 +283,14 @@ it('shares TinyFish key rotation across search and page reading and cools keys o
   const url = 'https://8.8.8.8/'
   const requests: { host: string; key: string | null }[] = []
   let failure: number | undefined
+  let finalUrl = url
   const upstream = t.mock.method(globalThis, 'fetch', async (input, init) => {
     const endpoint = new URL(String(input))
     requests.push({ host: endpoint.host, key: new Headers(init?.headers).get('x-api-key') })
     if (failure) return Response.json({ error: { message: 'denied' } }, { status: failure })
     if (endpoint.host === 'api.search.tinyfish.ai')
       return Response.json({ results: [{ url, snippet: 'Hit' }] })
-    return Response.json({ results: [{ url, final_url: url, text: 'Page' }], errors: [] })
+    return Response.json({ results: [{ url, final_url: finalUrl, text: 'Page' }], errors: [] })
   })
 
   process.chdir(cacheRoot)
@@ -302,10 +303,20 @@ it('shares TinyFish key rotation across search and page reading and cools keys o
       { host: 'api.fetch.tinyfish.ai', key: 'tf-key-two' },
     ])
 
+    const beforeGuard = upstream.mock.callCount()
+    await assert.rejects(search.readSource!('https://127.0.0.1/', {}), { name: 'SsrfBlockedError' })
+    assert.equal(upstream.mock.callCount(), beforeGuard)
+    finalUrl = 'https://192.168.1.1/'
+    await assert.rejects(search.readSource!(url, {}), { name: 'SsrfBlockedError' })
+    assert.equal(upstream.mock.callCount(), beforeGuard + 1)
+    finalUrl = url
+
     for (const status of [400, 403, 429, 503]) {
       failure = status
-      for (let attempt = 0; attempt < 5; attempt++)
+      for (let attempt = 0; attempt < 5; attempt++) {
         await assert.rejects(search('query', {}), { status })
+        await assert.rejects(search.readSource!(url, {}), { status })
+      }
     }
     for (const status of [401, 402, 401, 402, 401]) {
       failure = status

@@ -157,6 +157,22 @@ const fixedReadEndpoints: Partial<Record<ConfigWebSearchProvider, string>> = {
   tinyfish: TINYFISH_FETCH_ENDPOINT,
 }
 
+const providerKeyErrorCheckers: Partial<
+  Record<keyof typeof pooledProviders, (error: unknown) => boolean>
+> = {
+  exa: isExaKeyError,
+  tinyfish: isTinyFishKeyError,
+}
+
+function isDefaultReadKeyError(error: unknown) {
+  const httpError = error as {
+    status?: number
+    response?: { status?: number }
+  } | null
+  const status = httpError?.response?.status ?? httpError?.status
+  return status === 401 || status === 403
+}
+
 function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
   const { provider, apiKey, googlePseId } = config
   const keyless = (provider === 'youcom' || provider === 'keenable') && !apiKey?.trim()
@@ -175,8 +191,7 @@ function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
       {
         label: pooledProviders[pooled],
         signal: options.signal,
-        isKeyError:
-          pooled === 'exa' ? isExaKeyError : pooled === 'tinyfish' ? isTinyFishKeyError : undefined,
+        isKeyError: providerKeyErrorCheckers[pooled],
       },
     )
   }
@@ -193,19 +208,7 @@ function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
           label: pooledProviders[provider],
           signal: options.signal,
           // Page-level failures must not cool down an otherwise valid API key.
-          isKeyError:
-            provider === 'exa'
-              ? isExaKeyError
-              : provider === 'tinyfish'
-                ? isTinyFishKeyError
-                : (error) => {
-                    const httpError = error as {
-                      status?: number
-                      response?: { status?: number }
-                    } | null
-                    const status = httpError?.response?.status ?? httpError?.status
-                    return status === 401 || status === 403
-                  },
+          isKeyError: providerKeyErrorCheckers[provider] ?? isDefaultReadKeyError,
         },
       )
   } else {
