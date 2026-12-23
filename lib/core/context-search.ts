@@ -98,6 +98,12 @@ async function requestContext(
     data = await abortable(response.json(), signal)
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) throw contextAbortError(signal)
+    const reason = getSearchFailureReason(error)
+    if (reason === 'network' || reason === 'timeout') {
+      const failure = new TypeError('Context.dev request failed')
+      Object.assign(failure, { code: reason === 'network' ? 'ERR_NETWORK' : 'ETIMEDOUT' })
+      throw failure
+    }
     throw new Error('Context.dev returned invalid JSON')
   }
   if (!data || typeof data !== 'object' || Array.isArray(data))
