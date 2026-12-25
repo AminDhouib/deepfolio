@@ -187,17 +187,6 @@
       link: 'https://fastcrw.com',
       supportsCustomApiBase: true,
     },
-    ...(isServerMode.value
-      ? [
-          {
-            label: 'Context.dev',
-            value: 'context' as const,
-            help: 'settings.webSearch.providers.context.help',
-            _help: t('settings.webSearch.providers.context.help'),
-            link: 'https://context.dev',
-          },
-        ]
-      : []),
     {
       label: 'Google PSE',
       value: 'google-pse',
@@ -216,6 +205,13 @@
     },
     ...(isServerMode.value
       ? [
+          {
+            label: 'Context.dev',
+            value: 'context' as const,
+            help: 'settings.webSearch.providers.context.help',
+            _help: t('settings.webSearch.providers.context.help'),
+            link: 'https://context.dev',
+          },
           {
             label: 'Parallel Search MCP',
             value: 'parallel' as const,

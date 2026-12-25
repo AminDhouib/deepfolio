@@ -476,8 +476,7 @@ it(
           const manual = phase === 'caller'
           const reason = new DOMException('test', manual ? 'AbortError' : 'TimeoutError')
           const rejected = assert.rejects(search, (error: unknown) => {
-            if (provider === 'context') assert.equal((error as Error).name, reason.name)
-            else assert.equal(error, reason, `${provider}/${phase}`)
+            assert.equal(error, reason, `${provider}/${phase}`)
             assert.equal(getSearchFailureReason(error), manual ? undefined : 'timeout')
             return true
           })

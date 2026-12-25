@@ -2,7 +2,7 @@ import type { ReadSourceFunction } from '~~/lib/core/read-source'
 import { createSearchRequestSignal } from '~~/lib/core/search-request'
 import type { WebSearchConfig, WebSearchOptions } from '~~/lib/core/web-search'
 import type { WebSearchResult } from '~~/shared/types/types'
-import { abortable, createAbortError, isAbortError, isTimeoutError } from '~~/shared/utils/abort'
+import { abortable, createAbortError, isAbortError, throwIfAborted } from '~~/shared/utils/abort'
 import { getSearchFailureReason } from '~~/shared/utils/search-failure'
 import { isReadableUrl } from '~~/shared/utils/source-url'
 import type { SearchLimitation } from '~~/shared/utils/search-plan'
@@ -19,7 +19,7 @@ class ContextHttpError extends Error {
   }
 }
 
-export class ContextQueryError extends Error {
+class ContextQueryError extends Error {
   constructor() {
     super('Context.dev search queries must contain 1–500 characters; retry with a shorter query.')
   }
@@ -33,10 +33,9 @@ export function isContextKeyError(error: unknown) {
   )
 }
 
-function contextAbortError(signal?: AbortSignal) {
-  return isTimeoutError(signal?.reason)
-    ? new DOMException('Context.dev request timed out', 'TimeoutError')
-    : createAbortError()
+function rethrowAbortIfNeeded(error: unknown, signal?: AbortSignal): never | void {
+  if (signal?.aborted) throwIfAborted(signal)
+  if (isAbortError(error)) throw createAbortError()
 }
 
 async function contextPolicyCode(response: Response, signal?: AbortSignal) {
@@ -64,7 +63,7 @@ async function contextPolicyCode(response: Response, signal?: AbortSignal) {
     )
       return 'ACCESS_POLICY_DENIED' as const
   } catch {
-    if (signal?.aborted) throw contextAbortError(signal)
+    if (signal?.aborted) throwIfAborted(signal)
   } finally {
     await reader.cancel().catch(() => undefined)
     reader.releaseLock()
@@ -76,6 +75,7 @@ export function buildContextFilters(options: WebSearchOptions): {
   limitations: SearchLimitation[]
 } {
   const hasDates = !!(options.startDate || options.endDate)
+  const lang = options.lang?.trim()
   return {
     context: {
       freshness:
@@ -88,7 +88,7 @@ export function buildContextFilters(options: WebSearchOptions): {
               year: 'last_year',
             }[options.timeRange],
       includeDomains: options.includeDomains?.length ? options.includeDomains : undefined,
-      languages: options.lang ? [options.lang] : undefined,
+      languages: lang ? [lang] : undefined,
     },
     limitations: [
       ...(options.intent === 'news' ? ['news' as const] : []),
@@ -105,7 +105,9 @@ async function requestContext(
 ): Promise<Record<string, unknown>> {
   const apiKey = config.apiKey?.trim()
   if (!apiKey) throw new Error('Context.dev API key not set')
-  if (signal?.aborted) throw contextAbortError(signal)
+  // fetch() echoes a rejected header value in its error, so never let it see one.
+  if (!/^[\x21-\x7e]+$/.test(apiKey)) throw new Error('Context.dev API key has invalid characters')
+  throwIfAborted(signal)
   let response: Response
   try {
     response = await abortable(
@@ -119,7 +121,7 @@ async function requestContext(
       signal,
     )
   } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw contextAbortError(signal)
+    rethrowAbortIfNeeded(error, signal)
     // Transport diagnostics can include the Authorization header or escaped credentials.
     const reason = getSearchFailureReason(error)
     const failure = new TypeError('Context.dev request failed')
@@ -137,7 +139,7 @@ async function requestContext(
   try {
     data = await abortable(response.json(), signal)
   } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw contextAbortError(signal)
+    rethrowAbortIfNeeded(error, signal)
     const reason = getSearchFailureReason(error)
     if (reason === 'network' || reason === 'timeout') {
       const failure = new TypeError('Context.dev request failed')
@@ -181,7 +183,8 @@ export async function searchWithContext(
         highlights?: { code?: unknown; highlights?: unknown } | null
         description?: unknown
       }
-      if (typeof row.url !== 'string' || !isReadableUrl(row.url)) return []
+      const url = typeof row.url === 'string' ? row.url.trim() : ''
+      if (!isReadableUrl(url)) return []
       const passages = row.highlights?.code === 'SUCCESS' ? row.highlights.highlights : undefined
       const highlights =
         Array.isArray(passages) && passages.every((text) => typeof text === 'string')
@@ -190,10 +193,11 @@ export async function searchWithContext(
       const content =
         highlights || (typeof row.description === 'string' ? row.description.trim() : '')
       if (!content) return []
+      const title = typeof row.title === 'string' ? row.title.trim() : ''
       return [
         {
-          url: row.url,
-          title: typeof row.title === 'string' ? row.title : undefined,
+          url,
+          ...(title ? { title } : {}),
           content,
           sourceType: 'search-result',
         },
@@ -224,7 +228,11 @@ export function createContextReadSource(config: WebSearchConfig): ReadSourceFunc
       !markdown.data.trim()
     )
       return undefined
-    const finalUrl = typeof data.url === 'string' && isReadableUrl(data.url) ? data.url : url
-    return { url, finalUrl, content: markdown.data, sourceType: 'page' }
+    if (data.url !== undefined && data.url !== null && typeof data.url !== 'string') {
+      return undefined
+    }
+    const rawFinalUrl = typeof data.url === 'string' ? data.url.trim() : ''
+    if (rawFinalUrl && !isReadableUrl(rawFinalUrl)) return undefined
+    return { url, finalUrl: rawFinalUrl || url, content: markdown.data, sourceType: 'page' }
   }
 }

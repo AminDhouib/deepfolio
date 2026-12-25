@@ -105,7 +105,7 @@ docker run -p 3000:3000 --name deepfolio -d deepfolio
 | 类型 | 支持的服务商 |
 | --- | --- |
 | AI | OpenAI 兼容端点（`openai-compatible`，包括通过自定义 API 地址接入的 [ApiSmart](https://www.apismart.ai)）、SiliconFlow（`siliconflow`）、302.AI（`302-ai`）、DeepSeek（`deepseek`）、OpenRouter（`openrouter`）、Requesty（`requesty`）、Ollama（`ollama`）、LiteLLM（`litellm`）。 |
-| 联网搜索 | Tavily（`tavily`，每月 1,000 免费积分）、[Firecrawl](https://firecrawl.dev)（`firecrawl`，云服务或自托管）、fastCRW（`crw`，云服务或自托管）、Context.dev（`context`，仅服务端模式）、Google PSE（`google-pse`）、You.com（`youcom`，免密钥可用）、[Serply](https://serply.io)（`serply`）、Parallel（`parallel`，免费免密钥，仅服务端模式）、[Keenable](https://keenable.ai)（`keenable`，可免密钥使用）、[Exa](https://exa.ai)（`exa`，仅服务端模式）、[TinyFish](https://www.tinyfish.ai)（`tinyfish`）、[WebRouter](https://github.com/Nimbleway/webrouter)（`webrouter`，可免密钥使用，仅服务端模式）。 |
+| 联网搜索 | Tavily（`tavily`，每月 1,000 免费积分）、[Firecrawl](https://firecrawl.dev)（`firecrawl`，云服务或自托管）、fastCRW（`crw`，云服务或自托管）、[Context.dev](https://context.dev)（`context`，仅服务端模式）、Google PSE（`google-pse`）、You.com（`youcom`，免密钥可用）、[Serply](https://serply.io)（`serply`）、Parallel（`parallel`，免费免密钥，仅服务端模式）、[Keenable](https://keenable.ai)（`keenable`，可免密钥使用）、[Exa](https://exa.ai)（`exa`，仅服务端模式）、[TinyFish](https://www.tinyfish.ai)（`tinyfish`）、[WebRouter](https://github.com/Nimbleway/webrouter)（`webrouter`，可免密钥使用，仅服务端模式）。 |
 
 ### 服务配置与限制
 
@@ -116,8 +116,7 @@ docker run -p 3000:3000 --name deepfolio -d deepfolio
 - You.com（`youcom`）从 `NUXT_WEB_SEARCH_API_KEY` 读取密钥（可选，支持逗号分隔多密钥轮询）。未设置密钥时使用免密钥端点（每日配额有限）；可在 https://you.com/platform/api-keys 获取密钥。
 - Serply（`serply`）通过 [Serply API](https://serply.io/docs) 返回 Google 网页和新闻结果，密钥从 `NUXT_WEB_SEARCH_API_KEY` 读取（支持逗号分隔多密钥轮询）。时间范围、新闻意图、语言和域名过滤会原生生效；明确的发布日期区间不会。
 - Keenable（`keenable`）从 `NUXT_WEB_SEARCH_API_KEY` 读取密钥（可选，支持逗号分隔多密钥轮询）。未设置密钥时使用公共端点，每个 IP 每小时 1,000 次、每秒 10 次请求（[速率限制](https://docs.keenable.ai/rate-limits)）；在 https://docs.keenable.ai/api-keys 获取密钥可取消每小时上限。搜索会发送查询内容，页面读取会发送来源 URL；免密钥请求会记录查询或 URL、IP 地址和 User-Agent（[说明](https://docs.keenable.ai/authentication#try-it-without-a-key)）。时间范围、明确日期和单个域名会原生生效；新闻意图、多个域名和语言会作为限制提示。客户端模式和服务端模式均可使用，也可替代 Google PSE：Google 已表示现有 Custom Search JSON API 用户需在 2027 年 1 月 1 日前迁移（[说明](https://developers.google.com/custom-search/v1/overview)）。
-- Context.dev（`context`）仅支持服务端模式：尚未验证浏览器能否读取所有错误响应的 CORS 标头。使用 `NUXT_WEB_SEARCH_API_KEY` 获取与查询相关的 Highlights 并按需读取 Markdown 页面，使用固定 API 地址。调用消耗 Context 积分；新闻意图和明确的发布日期区间会提示不支持，部分搜索批次会保留可用结果，不完整页面则不可用。
-- 只有在所有对外服务的服务端实例都支持 `context` 后才能启用它；服务商及其密钥必须与兼容版本配套。接收任务前，请分别验证搜索和页面读取；设置页面不会验证密钥。不支持混合版本启用。回滚前，停止接收新任务并等待请求结束，恢复受支持的服务商及其对应密钥，使用恢复后的设置重启进程或重建容器，并刷新浏览器设置后再恢复流量。
+- Context.dev（`context`）仅支持服务端模式：尚未验证浏览器能否读取所有错误响应的 CORS 标头。将 `NUXT_WEB_SEARCH_API_KEY` 设为来自 https://context.dev 的密钥（支持逗号分隔多密钥轮询），固定使用 `https://api.context.dev/v1` 获取与查询相关的 Highlights 并按需读取 Markdown 页面。调用消耗 Context 积分；新闻意图和明确的发布日期区间会提示不支持，部分搜索批次会保留可用结果，不完整页面则不可用。
 - Exa（`exa`）仅支持服务端模式：官方 API 不为公网来源的 POST 响应返回 CORS 标头，浏览器无法读取响应。将 `NUXT_WEB_SEARCH_API_KEY` 设为一个 [API 密钥](https://dashboard.exa.ai/api-keys)，或填入多个以逗号分隔的密钥用于轮询。固定使用 `https://api.exa.ai`：`/search` 返回摘要片段，`/contents` 按需获取页面主要正文供精读。支持新闻、发布日期和多域名筛选；语言筛选会提示不支持。
 - TinyFish（`tinyfish`）通过 [TinySearch](https://docs.tinyfish.ai/tinysearch/api/search) 搜索网页，并通过 [TinyFetch](https://docs.tinyfish.ai/tinyfetch/api/fetch) 按需读取页面，两者共用 `NUXT_WEB_SEARCH_API_KEY` 中的同一个密钥（可在 https://agent.tinyfish.ai/api-keys 获取，支持逗号分隔多密钥轮询）。新闻意图、时间范围、明确日期和域名会原生生效，搜索语言会作为 TinySearch 的 `language` 参数发送；未设置时 TinySearch 默认使用美国英文。每次搜索返回一页结果，接口没有数量参数，会按请求数量截取。搜索会发送查询内容，页面读取会发送来源 URL；TinyFish 可能会记录这些内容并用于改进其服务。客户端模式和服务端模式均可使用。
 - Ollama 默认 API Base 为 `http://localhost:11434/v1`。如果应用运行在 Docker 容器内，`localhost` 指向容器自身；若 Ollama 运行在宿主机或其他容器中，请将 `NUXT_AI_API_BASE` 设置为容器可访问的宿主机地址或 Docker 网络地址。

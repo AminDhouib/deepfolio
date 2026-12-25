@@ -82,7 +82,7 @@ it('Context native search sends Highlights and supported filters, and reports un
       const results = await f.search('  official evidence  ', {
         timeRange,
         includeDomains: ['example.com'],
-        lang: 'zh',
+        lang: '  zh  ',
         intent: 'news',
         onNotice: (value) => notices.push(value),
         maxResults: 2,
@@ -128,7 +128,7 @@ it('Context native search keeps usable rows after malformed neighbors and uses p
         [],
         42,
         { url: 'javascript:alert(1)', description: 'unsafe' },
-        { url: sourceUrl, description: '没有标题也可使用' },
+        { url: ' ' + sourceUrl + ' ', title: '   ', description: '没有标题也可使用' },
         {
           url: sourceUrl + '?future',
           title: 42,
@@ -144,30 +144,29 @@ it('Context native search keeps usable rows after malformed neighbors and uses p
         row,
       ],
     })
-    assert.deepEqual(
-      await f.search('来源', { maxResults: 5 }),
-      [
-        {
-          url: sourceUrl,
-          title: undefined,
-          content: '没有标题也可使用',
-          sourceType: 'search-result',
-        },
-        {
-          url: sourceUrl + '?future',
-          title: undefined,
-          content: '普通描述',
-          sourceType: 'search-result',
-        },
-        {
-          url: sourceUrl + '?broken',
-          title: undefined,
-          content: '可用描述',
-          sourceType: 'search-result',
-        },
-        { ...row, content: 'Evidence', sourceType: 'search-result', highlights: undefined },
-      ].map(({ highlights, ...value }) => value),
-    )
+    assert.deepEqual(await f.search('来源', { maxResults: 5 }), [
+      {
+        url: sourceUrl,
+        content: '没有标题也可使用',
+        sourceType: 'search-result',
+      },
+      {
+        url: sourceUrl + '?future',
+        content: '普通描述',
+        sourceType: 'search-result',
+      },
+      {
+        url: sourceUrl + '?broken',
+        content: '可用描述',
+        sourceType: 'search-result',
+      },
+      {
+        url: row.url,
+        title: row.title,
+        content: 'Evidence',
+        sourceType: 'search-result',
+      },
+    ])
     f.set({ partial: true, results: [null, row] })
     assert.equal((await f.search('evidence', {}))[0]?.content, 'Evidence')
     for (const payload of [{ results: null }]) {
@@ -179,23 +178,15 @@ it('Context native search keeps usable rows after malformed neighbors and uses p
   }
 })
 
-it('Context native page reads fall back to the requested URL and never turn failed or partial pages into evidence', async () => {
+it('Context native page reads reject unreadable final URLs and never turn failed or partial pages into evidence', async () => {
   const f = await fixture()
   try {
-    for (const returnedUrl of [
-      undefined,
-      null,
-      42,
-      'javascript:alert(1)',
-      'https://example.com/final',
-    ]) {
+    for (const returnedUrl of [undefined, null, '', '   ', 'https://example.com/final']) {
       f.set({ url: returnedUrl, markdown: { success: true, data: '# Full page' } })
+      const trimmed = typeof returnedUrl === 'string' ? returnedUrl.trim() : ''
       assert.deepEqual(await f.search.readSource!(sourceUrl, {}), {
         url: sourceUrl,
-        finalUrl:
-          typeof returnedUrl === 'string' && returnedUrl.startsWith('https:')
-            ? returnedUrl
-            : sourceUrl,
+        finalUrl: trimmed || sourceUrl,
         content: '# Full page',
         sourceType: 'page',
       })
@@ -205,6 +196,15 @@ it('Context native page reads fall back to the requested URL and never turn fail
         sharedParams: { mainContentOnly: true },
         timeoutOpts: { milliseconds: 15000, behavior: 'fail' },
       })
+    }
+    for (const badFinalUrl of [
+      42,
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      'https://user:pass@example.com/secret',
+    ]) {
+      f.set({ url: badFinalUrl, markdown: { success: true, data: '# Full page' } })
+      assert.equal(await f.search.readSource!(sourceUrl, {}), undefined)
     }
     for (const payload of [
       { isPartial: true, markdown: { success: true, data: '# Partial' } },
@@ -342,49 +342,97 @@ it('Context remains accepted in server turn metadata but client connection testi
   }
 })
 
-it('Context native server entrypoint rotates keys, disables only key failures and never falls back to another provider', async () => {
+it('Context native server entrypoint rotates keys, enforces SSRF guards, ignores apiBase, and disables only key failures', async () => {
   const f = await fixture()
   const originalFetch = globalThis.fetch
   const originalCwd = process.cwd()
   const temporary = mkdtempSync(path.join(tmpdir(), 'context-http-'))
+  const rawKeys = 'key-one,key-two'
   globalThis.fetch = f.fetch
   process.chdir(temporary)
   try {
+    const missing = createServerWebSearch({
+      public: { webSearchProvider: 'context' },
+    } as RuntimeConfig)
+    const beforeMissing = f.requests.length
+    await assert.rejects(
+      () => missing('evidence', {}),
+      /NUXT_WEB_SEARCH_API_KEY environment variable not set/,
+    )
+    await assert.rejects(
+      () => missing.readSource!(sourceUrl, {}),
+      /NUXT_WEB_SEARCH_API_KEY environment variable not set/,
+    )
+    assert.equal(f.requests.length, beforeMissing)
+
     const search = createServerWebSearch({
       public: { webSearchProvider: 'context' },
-      webSearchApiKey: 'key-one,key-two',
+      webSearchApiKey: rawKeys,
+      webSearchApiBase: 'https://untrusted.example.com/v1',
     } as RuntimeConfig)
+
+    const beforeGuard = f.requests.length
+    await assert.rejects(() => search.readSource!('https://127.0.0.1/', {}), {
+      name: 'SsrfBlockedError',
+    })
+    assert.equal(f.requests.length, beforeGuard)
+    f.set({ url: 'https://192.168.1.1/', markdown: { success: true, data: '# Private' } })
+    await assert.rejects(() => search.readSource!(sourceUrl, {}), {
+      name: 'SsrfBlockedError',
+    })
+    assert.equal(f.requests.length, beforeGuard + 1)
+
     for (const status of [429, 500]) {
       f.set({ error: 'provider payload' }, status)
-      for (let count = 0; count < 12; count++)
+      for (let count = 0; count < 12; count++) {
         await assert.rejects(() => search('evidence', {}), /HTTP/)
+      }
     }
     f.set({ results: [row] })
     await search('evidence', {})
     await search('evidence', {})
     assert.deepEqual(
       f.requests.slice(-2).map(({ authorization }) => authorization),
-      ['Bearer key-one', 'Bearer key-two'],
+      ['Bearer key-two', 'Bearer key-one'],
     )
+
     for (const status of [429, 500]) {
       f.set({ error: 'provider payload' }, status)
-      await assert.rejects(() => search.readSource!(sourceUrl, {}), /HTTP/)
+      for (let count = 0; count < 12; count++) {
+        await assert.rejects(() => search.readSource!(sourceUrl, {}), /HTTP/)
+      }
+    }
+    f.set({ error_code: 'ACCESS_POLICY_DENIED' }, 403)
+    for (let count = 0; count < 12; count++) {
+      await assert.rejects(() => search.readSource!(sourceUrl, {}), /HTTP 403/)
     }
     f.set({ url: sourceUrl, markdown: { success: true, data: '# Evidence' } })
     await search.readSource!(sourceUrl, {})
     await search.readSource!(sourceUrl, {})
-    assert.deepEqual(f.requests.slice(-2).map(({ authorization }) => authorization), ['Bearer key-one', 'Bearer key-two'])
+    assert.deepEqual(
+      f.requests.slice(-2).map(({ authorization }) => authorization),
+      ['Bearer key-two', 'Bearer key-one'],
+    )
     f.set({ url: sourceUrl, markdown: { success: true, data: '# Evidence' } }, 200, 100)
-    await assert.rejects(() => search.readSource!(sourceUrl, { signal: AbortSignal.timeout(10) }), { name: 'TimeoutError' })
-    for (const status of [401, 402, 403, 401, 402, 403, 401, 402, 403, 401]) {
+    await assert.rejects(() => search.readSource!(sourceUrl, { signal: AbortSignal.timeout(10) }), {
+      name: 'TimeoutError',
+    })
+    // 5 search key failures leave both keys active (2–3 errors each),
+    // and 5 readSource key failures tip both keys into cooldown.
+    for (const status of [401, 402, 403, 401, 402]) {
       f.set({ error: 'provider payload' }, status)
       await assert.rejects(() => search('evidence', {}), /HTTP/)
     }
+    for (const status of [403, 401, 402, 403, 401]) {
+      f.set({ error: 'provider payload' }, status)
+      await assert.rejects(() => search.readSource!(sourceUrl, {}), /HTTP/)
+    }
     const count = f.requests.length
     await assert.rejects(() => search('evidence', {}), /No active Context.dev API keys/)
+    await assert.rejects(() => search.readSource!(sourceUrl, {}), /No active Context.dev API keys/)
     assert.equal(f.requests.length, count)
   } finally {
-    await getApiKeyPool('context', 'key-one,key-two').flush()
+    await getApiKeyPool('context', rawKeys).flush()
     globalThis.fetch = originalFetch
     process.chdir(originalCwd)
     rmSync(temporary, { recursive: true, force: true })
@@ -392,19 +440,51 @@ it('Context native server entrypoint rotates keys, disables only key failures an
   }
 })
 
-
-it('Context clamps native result counts and preserves safe transport classifications without credentials', async () => {
+it('Context clamps native result counts, rejects invalid key characters, and preserves safe transport classifications without credentials', async () => {
   const f = await fixture()
   try {
-    for (const [requested, expected] of [[0, 1], [-4, 1], [1.8, 1], [NaN, 5], [Infinity, 5], [200, 100]]) {
+    for (const [requested, expected] of [
+      [0, 1],
+      [-4, 1],
+      [1.8, 1],
+      [NaN, 5],
+      [Infinity, 5],
+      [200, 100],
+    ]) {
       await f.search('evidence', { maxResults: requested })
       assert.equal(f.requests.at(-1)!.body.numResults, expected)
     }
-    const secret = 'synthetic-context-secret-\"quoted\"'
-    for (const [code, reason] of [['ENOTFOUND', 'network'], ['ECONNREFUSED', 'network'], ['UND_ERR_CONNECT_TIMEOUT', 'timeout'], ['UND_ERR_BODY_TIMEOUT', 'timeout'], ['untrusted-code-' + secret, undefined]] as const) {
-      const failure = Object.assign(new TypeError('Bearer ' + secret), { cause: Object.assign(new Error(JSON.stringify(secret)), { code }) })
-      const search = createWebSearch({ provider: 'context', apiKey: secret, fetch: async () => { throw failure } })
-      for (const operation of [() => search('evidence', {}), () => search.readSource!(sourceUrl, {})]) {
+
+    const beforeBadKey = f.requests.length
+    for (const badKey of ['key with space', 'key\nline', '“smart-quotes”']) {
+      const badSearch = createWebSearch({ provider: 'context', apiKey: badKey, fetch: f.fetch })
+      await assert.rejects(() => badSearch('evidence', {}), /invalid characters/)
+      await assert.rejects(() => badSearch.readSource!(sourceUrl, {}), /invalid characters/)
+    }
+    assert.equal(f.requests.length, beforeBadKey)
+
+    const secret = 'synthetic-context-secret-"quoted"'
+    for (const [code, reason] of [
+      ['ENOTFOUND', 'network'],
+      ['ECONNREFUSED', 'network'],
+      ['UND_ERR_CONNECT_TIMEOUT', 'timeout'],
+      ['UND_ERR_BODY_TIMEOUT', 'timeout'],
+      ['untrusted-code-' + secret, undefined],
+    ] as const) {
+      const failure = Object.assign(new TypeError('Bearer ' + secret), {
+        cause: Object.assign(new Error(JSON.stringify(secret)), { code }),
+      })
+      const search = createWebSearch({
+        provider: 'context',
+        apiKey: secret,
+        fetch: async () => {
+          throw failure
+        },
+      })
+      for (const operation of [
+        () => search('evidence', {}),
+        () => search.readSource!(sourceUrl, {}),
+      ]) {
         await assert.rejects(operation, (error: Error) => {
           assert.equal(getSearchFailureReason(error), reason)
           assert.equal(error.cause, undefined)
@@ -415,5 +495,7 @@ it('Context clamps native result counts and preserves safe transport classificat
         })
       }
     }
-  } finally { await f.close() }
+  } finally {
+    await f.close()
+  }
 })
