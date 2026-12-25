@@ -288,6 +288,7 @@ export function createWorkspaceAgentTransport(
         canRead: [
           'tavily',
           'firecrawl',
+          'context',
           'keenable',
           'parallel',
           'exa',

@@ -132,6 +132,9 @@
           "advancedSearch": "高质量搜索",
           "searchTopicHelp": "搜索特定领域的信息，获得更精确的结果。默认为“通用” (general)。"
         },
+        "context": {
+          "help": "仅支持服务端模式。通过与查询相关的 Highlights 搜索网页，并按需读取页面。需要在 {0} 获取 API key。"
+        },
         "google-pse": {
           "title": "Google PSE",
           "help": "使用 Google 可编程搜索引擎。需要来自 Google Cloud Console / PSE Console 的 API 密钥和 PSE ID。在 {0} 查看详情。",
@@ -149,6 +152,11 @@
         },
         "serply": {
           "help": "通过 Serply API 进行网页搜索（Google 结果）。需要 API 密钥，可在 {0} 获取。"
+        },
+        "searchapi": {
+          "help": "通过 SearchApi 进行网页搜索（Google 网页和 Google 新闻结果）。需要 API 密钥，可在 {0} 获取。",
+          "resolveLinks": "解析 Google 链接",
+          "resolveLinksHelp": "将 Google 跳转链接替换为原始网址。每次搜索最多增加 30 秒，因此默认关闭；关闭时，来源可能显示 google.com 链接，也更难过滤已排除的网站。"
         },
         "exa": {
           "help": "仅支持服务端模式。通过 Exa 搜索网页并按需读取页面正文。需要 API 密钥，可在 {0} 获取。"

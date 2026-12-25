@@ -132,6 +132,9 @@
         "crw": {
           "help": "Firecrawl-compatibele webscraper (één binary; self-host of cloud). Ontvang een API-sleutel bij {0} als u de clouddienst gebruikt, of stel de API-basis-URL in op uw zelf-gehoste server."
         },
+        "context": {
+          "help": "Alleen beschikbaar in servermodus. Zoek op het web met vraagrelevante Highlights en lees pagina’s op aanvraag. Vereist een API-sleutel van {0}."
+        },
         "google-pse": {
           "title": "Google PSE",
           "help": "Gebruikt Google Programmable Search Engine. Vereist een API-sleutel en een PSE-ID van Google Cloud Console / PSE Console. Vind details op {0}.",
@@ -149,6 +152,11 @@
         },
         "serply": {
           "help": "Zoeken op het web via de Serply API (Google-resultaten). Vereist een API-sleutel; vraag er een aan op {0}."
+        },
+        "searchapi": {
+          "help": "Zoeken op het web via SearchApi (resultaten van Google en Google Nieuws). Vereist een API-sleutel; vraag er een aan op {0}.",
+          "resolveLinks": "Google-links omzetten",
+          "resolveLinksHelp": "Vervang doorverwijzingen van Google door het adres van de uitgever. Staat standaard uit omdat het tot 30 seconden extra per zoekopdracht kan kosten; als dit uit staat, kunnen bronnen google.com-links tonen en zijn uitgesloten sites lastiger te filteren."
         },
         "exa": {
           "help": "Alleen beschikbaar in servermodus. Zoek op het web met Exa en lees pagina's wanneer nodig. Een API-sleutel is verplicht; haal er een op via {0}."

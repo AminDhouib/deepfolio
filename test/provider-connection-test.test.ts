@@ -116,6 +116,12 @@ describe('search connection test', () => {
       body: { maxResults: 1 },
     },
     {
+      config: { provider: 'searchapi', apiKey: 'key' },
+      url: 'https://www.searchapi.io/api/v1/search?engine=google&q=example.com',
+      auth: ['authorization', 'Bearer key'],
+      response: { search_metadata: { status: 'Success' }, organic_results: [] },
+    },
+    {
       config: { provider: 'keenable', apiKey: 'key' },
       url: 'https://api.keenable.ai/v1/search',
       auth: ['x-api-key', 'key'],
@@ -158,6 +164,7 @@ describe('search connection test', () => {
     const { request, calls } = mockRequest(() => Response.json({}))
     for (const [config, code] of [
       [{ provider: 'parallel' }, 'unsupported'],
+      [{ provider: 'context', apiKey: 'key' }, 'unsupported'],
       [{ provider: 'exa', apiKey: 'key' }, 'unsupported'],
       [{ provider: 'upapi' }, 'missingFields'],
       [{ provider: 'google-pse', apiKey: 'key', googlePseId: ' ' }, 'missingFields'],

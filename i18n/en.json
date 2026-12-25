@@ -132,6 +132,9 @@
         "crw": {
           "help": "Firecrawl-compatible web scraper (single binary; self-host or cloud). Get one API key at {0} if you are using the cloud service, or set the API base URL to your self-hosted server."
         },
+        "context": {
+          "help": "Server Mode only. Web search with query-relevant Highlights and on-demand page reading. Requires an API key from {0}."
+        },
         "google-pse": {
           "title": "Google PSE",
           "help": "Uses Google Programmable Search Engine. Requires an API Key and a PSE ID from Google Cloud Console / PSE Console. Find details at {0}.",
@@ -149,6 +152,11 @@
         },
         "serply": {
           "help": "Web search via the Serply API (Google results). Requires an API key; get one at {0}."
+        },
+        "searchapi": {
+          "help": "Web search via SearchApi (Google web and Google News results). Requires an API key; get one at {0}.",
+          "resolveLinks": "Resolve Google Links",
+          "resolveLinksHelp": "Replace Google redirect links with the publisher's address. Off by default because it can add up to 30 seconds per search; when off, sources may show google.com links and excluded sites are harder to filter."
         },
         "exa": {
           "help": "Server Mode only. Use Exa for web search and on-demand page reading. An API key is required; get one at {0}."
