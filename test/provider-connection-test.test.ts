@@ -158,6 +158,7 @@ describe('search connection test', () => {
     const { request, calls } = mockRequest(() => Response.json({}))
     for (const [config, code] of [
       [{ provider: 'parallel' }, 'unsupported'],
+      [{ provider: 'context', apiKey: 'key' }, 'unsupported'],
       [{ provider: 'exa', apiKey: 'key' }, 'unsupported'],
       [{ provider: 'google-pse', apiKey: 'key', googlePseId: ' ' }, 'missingFields'],
       [{ provider: 'crw', apiBase: '//not-absolute.example' }, 'invalidBase'],

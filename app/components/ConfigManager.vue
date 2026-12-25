@@ -206,6 +206,13 @@
     ...(isServerMode.value
       ? [
           {
+            label: 'Context.dev',
+            value: 'context' as const,
+            help: 'settings.webSearch.providers.context.help',
+            _help: t('settings.webSearch.providers.context.help'),
+            link: 'https://context.dev',
+          },
+          {
             label: 'Parallel Search MCP',
             value: 'parallel' as const,
             help: 'settings.webSearch.providers.parallel.help',
@@ -842,6 +849,7 @@
                 :label="$t('settings.webSearch.apiKey')"
                 :required="
                   config.webSearch.provider === 'exa' ||
+                  config.webSearch.provider === 'context' ||
                   (!config.webSearch.apiBase &&
                     !['youcom', 'parallel', 'keenable', 'webrouter'].includes(
                       config.webSearch.provider,

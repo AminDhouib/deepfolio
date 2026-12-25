@@ -1,3 +1,4 @@
+import { CONTEXT_API_BASE, isContextKeyError } from '~~/lib/core/context-search'
 import type { RuntimeConfig } from 'nuxt/schema'
 import { EXA_API_BASE, isExaKeyError } from '~~/lib/core/exa-search'
 import { KEENABLE_API_BASE } from '~~/lib/core/keenable-search'
@@ -142,6 +143,7 @@ export function wrapReadSourceWithSsrfGuard(
 
 const pooledProviders = {
   tavily: 'Tavily',
+  context: 'Context.dev',
   'google-pse': 'Google PSE',
   youcom: 'You.com',
   serply: 'Serply',
@@ -153,6 +155,7 @@ const pooledProviders = {
 
 const fixedReadEndpoints: Partial<Record<ConfigWebSearchProvider, string>> = {
   tavily: TAVILY_API_BASE,
+  context: CONTEXT_API_BASE,
   keenable: KEENABLE_API_BASE,
   parallel: PARALLEL_SEARCH_ENDPOINT,
   exa: EXA_API_BASE,
@@ -162,6 +165,7 @@ const fixedReadEndpoints: Partial<Record<ConfigWebSearchProvider, string>> = {
 const providerKeyErrorCheckers: Partial<
   Record<keyof typeof pooledProviders, (error: unknown) => boolean>
 > = {
+  context: isContextKeyError,
   exa: isExaKeyError,
   tinyfish: isTinyFishKeyError,
   searchapi: isSearchApiKeyError,
@@ -200,6 +204,7 @@ function createStandardWebSearch(config: WebSearchConfig): WebSearchFunction {
   }
   if (
     provider === 'tavily' ||
+    provider === 'context' ||
     provider === 'exa' ||
     provider === 'tinyfish' ||
     (provider === 'keenable' && !keyless)

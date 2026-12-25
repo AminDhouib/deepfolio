@@ -12,6 +12,7 @@ export type ConfigWebSearchProvider =
   | 'tavily'
   | 'firecrawl'
   | 'crw'
+  | 'context'
   | 'google-pse'
   | 'youcom'
   | 'parallel'

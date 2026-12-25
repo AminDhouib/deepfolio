@@ -182,6 +182,7 @@ export async function testSearchConnection(
         },
       })
     }
+    case 'context':
     case 'exa':
     case 'parallel':
     case 'webrouter':

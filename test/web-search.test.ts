@@ -421,7 +421,7 @@ it('passes cancellation to Tavily search and extraction HTTP requests', async (t
 })
 
 it(
-  'bounds all seven slow search requests and preserves caller cancellation',
+  'bounds slow search requests and preserves caller cancellation',
   { timeout: 3000 },
   async (t) => {
     const previousAdapter = axios.defaults.adapter
@@ -435,6 +435,7 @@ it(
       'serply',
       'searchapi',
       'exa',
+      'context',
       'keenable',
       'tinyfish',
     ] as const) {

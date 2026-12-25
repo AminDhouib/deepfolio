@@ -25,6 +25,7 @@ export const searchProviderSchema = z.enum([
   'tavily',
   'firecrawl',
   'crw',
+  'context',
   'google-pse',
   'youcom',
   'parallel',
