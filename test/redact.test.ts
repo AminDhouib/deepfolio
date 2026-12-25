@@ -26,6 +26,11 @@ describe('secret redaction', () => {
     assert.ok(!redactSecrets('{"x-goog-api-key":"AIzaSyABCDEFGH"}').includes('AIzaSyABCDEFGH'))
   })
 
+  it('scrubs upAPI live and test keys', () => {
+    assert.ok(!redactSecrets('Invalid key upapi_live123456789').includes('upapi_live123456789'))
+    assert.ok(!redactSecrets('Invalid key upapi_test_abcdef12345').includes('upapi_test_abcdef12345'))
+  })
+
   it('leaves ordinary text alone', () => {
     const text = 'The model returned invalid JSON after 3 attempts.'
     assert.equal(redactSecrets(text), text)

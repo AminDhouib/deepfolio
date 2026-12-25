@@ -137,6 +137,13 @@ it('accepts Context.dev as the Agent turn search provider', () => {
   )
 })
 
+it('accepts upAPI as the Agent turn search provider', () => {
+  assert.equal(
+    agentTurnRequestSchema.parse({ ...turn, searchProvider: 'upapi' }).searchProvider,
+    'upapi',
+  )
+})
+
 it('keeps newest reasoning metadata whole within the history budget and accepts older text-only turns', () => {
   const assistant = (id: string, encryptedContent: string): AssistantThreadMessage => ({
     id,

@@ -1432,6 +1432,7 @@ describe('upapi provider', () => {
     assert.equal(requestedUrl?.hostname, 'api.upapi.io')
     assert.equal(requestedUrl?.pathname, '/web-search.post')
     assert.equal(requestedInit?.method, 'POST')
+    assert.equal(requestedInit?.redirect, 'error')
     assert.equal(new Headers(requestedInit?.headers).get('X-Api-Key'), 'test-only')
     assert.deepEqual(JSON.parse(String(requestedInit?.body)), {
       query: 'nuxt (site:nuxt.com OR site:github.com)',
@@ -1462,10 +1463,11 @@ describe('upapi provider', () => {
     const unauthorized: typeof globalThis.fetch = async () =>
       Response.json({ error: { code: 'UNAUTHORIZED', message: 'Invalid API key' } }, { status: 401 })
     await assert.rejects(
-      () => searchWeb({ provider: 'upapi', apiKey: 'k', fetch: unauthorized }, 'query'),
-      (error: Error) => {
+      () => searchWeb({ provider: 'upapi', apiKey: 'test-key', fetch: unauthorized }, 'query'),
+      (error: Error & { status?: number }) => {
         assert.match(error.message, /upAPI Error: Invalid API key/)
-        assert.equal((error.cause as { status?: number }).status, 401)
+        assert.equal(error.status, 401)
+        assert.equal(error.cause, undefined)
         return true
       },
     )
@@ -1475,12 +1477,134 @@ describe('upapi provider', () => {
       new Response('Service unavailable', { status: 503, headers: { 'Retry-After': '5' } })
     await assert.rejects(
       () => searchWeb({ provider: 'upapi', apiKey: 'k', fetch: busy }, 'query'),
-      (error: Error) => {
+      (error: Error & { status?: number }) => {
         assert.match(error.message, /upAPI Error: HTTP 503/)
-        assert.equal((error.cause as { status?: number }).status, 503)
+        assert.equal(error.status, 503)
+        assert.equal(error.cause, undefined)
         return true
       },
     )
+  })
+
+  it('trims and validates keys, clamps maxResults, filters unsafe/malformed rows, and rejects bad 200 payloads', async () => {
+    let sentKey: string | null = null
+    let sentMax: unknown
+    const validFetch: typeof globalThis.fetch = async (_input, init) => {
+      sentKey = new Headers(init?.headers).get('X-Api-Key')
+      sentMax = JSON.parse(String(init?.body)).maxResults
+      return Response.json({
+        success: true,
+        results: [
+          null,
+          { url: 'javascript:alert(1)', snippet: 'unsafe' },
+          { url: 'https://example.com/ws', snippet: '   ' },
+          { url: 'https://example.com/num', snippet: 123 },
+          { url: '  https://example.com/ok  ', title: '   ', snippet: '  Valid snippet  ' },
+        ],
+      })
+    }
+
+    for (const badKey of ['   ', 'bad\nkey', 'key with space', '“quotes”']) {
+      let called = false
+      const fetch: typeof globalThis.fetch = async () => {
+        called = true
+        return Response.json({ results: [] })
+      }
+      await assert.rejects(
+        () => searchWeb({ provider: 'upapi', apiKey: badKey, fetch }, 'query'),
+        /upAPI API key (not set|has invalid characters)/,
+      )
+      assert.equal(called, false)
+    }
+
+    const res = await searchWeb(
+      { provider: 'upapi', apiKey: '  trimmed-key  ', fetch: validFetch },
+      'query',
+    )
+    assert.equal(sentKey, 'trimmed-key')
+    assert.deepEqual(res, [
+      { url: 'https://example.com/ok', content: 'Valid snippet', sourceType: 'search-result' },
+    ])
+
+    for (const [requested, expected] of [
+      [0, 1],
+      [-3, 1],
+      [2.9, 2],
+      [NaN, 5],
+      [Infinity, 5],
+      [50, 20],
+    ]) {
+      await searchWeb({ provider: 'upapi', apiKey: 'k', fetch: validFetch }, 'query', {
+        maxResults: requested,
+      })
+      assert.equal(sentMax, expected)
+    }
+
+    for (const badResponse of [
+      () => new Response('<html>error</html>', { status: 200 }),
+      () => Response.json(null),
+      () => Response.json(['array']),
+      () => Response.json({ success: false, error: { message: 'denied' } }),
+      () => Response.json({ success: true, results: { bad: true } }),
+    ]) {
+      const fetch: typeof globalThis.fetch = async () => badResponse()
+      await assert.rejects(() => searchWeb({ provider: 'upapi', apiKey: 'k', fetch }, 'query'), /upAPI Error:/)
+    }
+  })
+
+  it('redacts keys before truncating errors and preserves network/timeout failure reasons without cause', async () => {
+    const secret = 'upapi_test_secret123456'
+    const errorFetch: typeof globalThis.fetch = async () =>
+      Response.json(
+        { error: { message: `  refused ${secret} ${'x'.repeat(400)}  ` } },
+        { status: 401 },
+      )
+    await assert.rejects(
+      () => searchWeb({ provider: 'upapi', apiKey: secret, fetch: errorFetch }, 'query'),
+      (error: Error) => {
+        assert.ok(error.message.includes('[redacted]'))
+        assert.equal(error.message.includes(secret), false)
+        assert.ok(error.message.length <= 'upAPI Error: '.length + 300)
+        assert.equal(error.cause, undefined)
+        return true
+      },
+    )
+
+    const nonStringMsg: typeof globalThis.fetch = async () =>
+      Response.json({ error: { message: { nested: true } } }, { status: 400 })
+    await assert.rejects(
+      () => searchWeb({ provider: 'upapi', apiKey: secret, fetch: nonStringMsg }, 'query'),
+      /^Error: upAPI Error: HTTP 400$/,
+    )
+
+    for (const [thrown, expectedReason] of [
+      [new TypeError('Failed to fetch'), 'network'],
+      [
+        Object.assign(new TypeError(`network boom leaking ${secret}`), {
+          cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }),
+        }),
+        'network',
+      ],
+      [
+        Object.assign(new TypeError(`timed out leaking ${secret}`), {
+          cause: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }),
+        }),
+        'timeout',
+      ],
+    ] as const) {
+      const fetch: typeof globalThis.fetch = async () => {
+        throw thrown
+      }
+      await assert.rejects(
+        () => searchWeb({ provider: 'upapi', apiKey: secret, fetch }, 'query'),
+        (error: Error) => {
+          assert.equal(getSearchFailureReason(error), expectedReason)
+          assert.equal(error.message.includes(secret), false)
+          assert.equal(error.cause, undefined)
+          return true
+        },
+      )
+    }
   })
 })
 

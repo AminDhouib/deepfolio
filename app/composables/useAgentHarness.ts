@@ -329,9 +329,7 @@ export function useAgentHarness(notifyWarning?: (message: string) => void): Agen
         'exa',
         'tinyfish',
         'google-pse',
-      ].includes(
-        webSearch.provider,
-      ) ||
+      ].includes(webSearch.provider) ||
         (['firecrawl', 'crw'].includes(webSearch.provider) && !webSearch.apiBase?.trim()))
     const missingKey = missingAi
       ? missingSearch

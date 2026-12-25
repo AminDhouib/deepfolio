@@ -13,6 +13,7 @@ import type { ReadSourceFunction } from '~~/lib/core/read-source'
 import {
   createReadSource,
   isFirecrawlCompatibleProvider,
+  isUpapiKeyError,
   resolveWebSearchApiBase,
   searchWeb,
   TAVILY_API_BASE,
@@ -170,6 +171,7 @@ const providerKeyErrorCheckers: Partial<
   exa: isExaKeyError,
   tinyfish: isTinyFishKeyError,
   searchapi: isSearchApiKeyError,
+  upapi: isUpapiKeyError,
 }
 
 function isDefaultReadKeyError(error: unknown) {
