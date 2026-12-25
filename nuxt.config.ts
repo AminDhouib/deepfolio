@@ -54,7 +54,7 @@ export default defineNuxtConfig({
     aiApiBase: process.env.NUXT_AI_API_BASE,
     webSearchApiKey: process.env.NUXT_WEB_SEARCH_API_KEY,
     webSearchApiBase: process.env.NUXT_WEB_SEARCH_API_BASE,
-    // Set to false to keep SearchApi's google.com/goto redirects instead of resolving them
+    // Set to true to resolve SearchApi's google.com/goto redirects to publisher URLs
     searchApiResolveLinks: process.env.NUXT_SEARCH_API_RESOLVE_LINKS,
     // Optional password guarding the /api routes (server mode)
     accessPassword: process.env.NUXT_ACCESS_PASSWORD,

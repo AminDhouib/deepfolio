@@ -377,8 +377,14 @@ it('rotates SearchApi keys, cools them only for HTTP 401 and 403, and resolves r
     for (let index = 0; index < 10; index++) {
       await assert.rejects(() => search('Nuxt', {}), /Unsupported parameter/)
     }
-    response = () => Response.json({ error: 'Invalid API key.' }, { status: 401 })
-    for (let index = 0; index < 10; index++) {
+    for (const status of [400, 429, 503]) {
+      response = () => Response.json({ error: `Status ${status}` }, { status })
+      for (let index = 0; index < 10; index++) {
+        await assert.rejects(() => search('Nuxt', {}), new RegExp(`Status ${status}`))
+      }
+    }
+    for (const status of [401, 403, 401, 403, 401, 403, 401, 403, 401, 403]) {
+      response = () => Response.json({ error: 'Invalid API key.' }, { status })
       await assert.rejects(() => search('Nuxt', {}), /Invalid API key/)
     }
     const requestCount = keys.length
@@ -387,7 +393,7 @@ it('rotates SearchApi keys, cools them only for HTTP 401 and 403, and resolves r
   } finally {
     globalThis.fetch = previous
     process.chdir(previousCwd)
-    rmSync(cacheRoot, { recursive: true, force: true })
     await getApiKeyPool('searchapi', 'test-key-one, test-key-two').flush()
+    rmSync(cacheRoot, { recursive: true, force: true })
   }
 })

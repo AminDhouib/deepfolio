@@ -1632,7 +1632,8 @@ describe('searchapi provider', () => {
         () => searchWeb({ provider: 'searchapi', apiKey: 'secret-key' }, 'q'),
         (error: Error) =>
           /Key \[redacted\] was refused/.test(error.message) &&
-          !String((error.cause as Error).message).includes('secret-key'),
+          !error.message.includes('secret-key') &&
+          error.cause === undefined,
       )
       await assert.rejects(
         () => searchWeb({ provider: 'searchapi', apiKey: 'secret\nkey' }, 'q'),
@@ -1717,6 +1718,163 @@ describe('searchapi provider', () => {
       } finally {
         mock.restore()
       }
+    }
+  })
+
+  it('rejects HTTP 200 malformed JSON and unexpected response shapes', async () => {
+    for (const response of [
+      () => new Response('<html>captive portal</html>', { status: 200 }),
+      () => Response.json(null),
+      () => Response.json(['not', 'an', 'object']),
+      () => Response.json({ organic_results: { bad: true } }),
+    ]) {
+      const mock = mockSearchApi(response)
+      try {
+        await assert.rejects(
+          () => searchWeb({ provider: 'searchapi', apiKey: 'test-only' }, 'query'),
+          /SearchApi Error:/,
+        )
+      } finally {
+        mock.restore()
+      }
+    }
+  })
+
+  it('validates and trims row fields without crashing on malformed entries', async () => {
+    const mock = mockSearchApi({
+      organic_results: [
+        null,
+        { link: 'https://example.com/ws', snippet: '   ' },
+        { link: 'https://example.com/num', snippet: 12345 },
+        {
+          link: '  https://example.com/ok  ',
+          snippet: '  Clean snippet  ',
+          title: '   ',
+          domain: 42,
+          iso_date: 99,
+          date: '  2026-12-01  ',
+          link_token: 77,
+        },
+      ],
+    })
+    try {
+      const results = await searchWeb({ provider: 'searchapi', apiKey: 'test-only' }, 'query')
+      assert.deepEqual(results, [
+        {
+          url: 'https://example.com/ok',
+          content: 'Clean snippet',
+          sourceType: 'search-result',
+          publishedAt: '2026-12-01',
+        },
+      ])
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('trims, truncates, and redacts API keys in error bodies and catch failures', async (t) => {
+    const secret = 'sa-secret-key-12345'
+    for (const [body, expected] of [
+      [{ error: '   ' }, /^Error: SearchApi Error: HTTP 400$/],
+      [{ error: { code: 400 } }, /^Error: SearchApi Error: HTTP 400$/],
+      [
+        { error: `  bad ${secret} ${'x'.repeat(400)}  ` },
+        (error: Error) =>
+          error.message.includes('[redacted]') &&
+          !error.message.includes(secret) &&
+          error.message.length <= 'SearchApi Error: '.length + 300,
+      ],
+    ] as const) {
+      const mock = mockSearchApi(() => Response.json(body, { status: 400 }))
+      try {
+        await assert.rejects(
+          () => searchWeb({ provider: 'searchapi', apiKey: secret }, 'query'),
+          expected,
+        )
+      } finally {
+        mock.restore()
+      }
+    }
+
+    const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+      throw new TypeError(`network boom leaking ${secret}`)
+    })
+    try {
+      await assert.rejects(
+        () => searchWeb({ provider: 'searchapi', apiKey: secret }, 'query'),
+        (error: Error) => {
+          assert.ok(error.message.includes('[redacted]'))
+          assert.equal(error.message.includes(secret), false)
+          assert.equal(error.cause, undefined)
+          return true
+        },
+      )
+    } finally {
+      fetchMock.mock.restore()
+    }
+  })
+
+  it('cancels failed resolve bodies, trims resolved links, skips entry.error, and warns redacted on 200 error', async (t) => {
+    const secret = 'sa-resolve-secret'
+    const goto = (n: number) => `https://www.google.com/goto?url=tok-${n}`
+    let cancelled = false
+    const warnMock = t.mock.method(console, 'warn', () => {})
+    try {
+      const failBody = new Response('edge error', { status: 503 })
+      const origCancel = failBody.body!.cancel.bind(failBody.body)
+      failBody.body!.cancel = async () => {
+        cancelled = true
+        return origCancel()
+      }
+      const failMock = mockSearchApi(
+        { organic_results: [{ link: goto(0), link_token: 't0', snippet: 'Keep redirect' }] },
+        () => failBody,
+      )
+      try {
+        const res = await searchWeb(
+          { provider: 'searchapi', apiKey: secret, searchApiResolveLinks: true },
+          'q',
+        )
+        assert.equal(res[0]?.url, goto(0))
+        assert.equal(cancelled, true)
+      } finally {
+        failMock.restore()
+      }
+
+      const okMock = mockSearchApi(
+        {
+          organic_results: [
+            { link: goto(0), link_token: 't0', snippet: 'Errored row' },
+            { link: goto(1), link_token: 't1', snippet: 'Resolved row' },
+          ],
+        },
+        () =>
+          Response.json({
+            error: `partial ${secret}`,
+            results: [
+              { id: '0', error: 'blocked', link: 'https://blocked.example' },
+              { id: '1', link: '  https://nuxt.com/trimmed  ' },
+            ],
+          }),
+      )
+      try {
+        const res = await searchWeb(
+          { provider: 'searchapi', apiKey: secret, searchApiResolveLinks: true },
+          'q',
+        )
+        assert.equal(res[0]?.url, goto(0))
+        assert.equal(res[1]?.url, 'https://nuxt.com/trimmed')
+        assert.ok(
+          warnMock.mock.calls.some((call) => {
+            const text = call.arguments.join(' ')
+            return text.includes('[redacted]') && !text.includes(secret)
+          }),
+        )
+      } finally {
+        okMock.restore()
+      }
+    } finally {
+      warnMock.mock.restore()
     }
   })
 })

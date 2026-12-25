@@ -26,32 +26,55 @@ const TIME_PERIODS = { day: 'last_day', week: 'last_week', month: 'last_month', 
 
 /** Single item from the SearchApi `organic_results` array (Google and Google News engines). */
 interface SearchApiResult {
-  title?: string
-  link?: string
+  title?: unknown
+  link?: unknown
   /** Present when `link` is a `google.com/goto` redirect. */
-  link_token?: string
+  link_token?: unknown
   /** Publisher host, also present on most redirect rows of the web engine. */
-  domain?: string
-  snippet?: string
-  date?: string
+  domain?: unknown
+  snippet?: unknown
+  date?: unknown
   /** Google News only. */
-  iso_date?: string
+  iso_date?: unknown
 }
 
 class SearchApiHttpError extends Error {
   readonly status: number
 
-  constructor(message: string, status: number, options?: ErrorOptions) {
-    super(message, options)
+  constructor(message: string, status: number) {
+    super(message)
     this.status = status
   }
 }
 
 interface Candidate {
-  row: SearchApiResult
   link: string
+  snippet: string
+  title?: string
+  domain?: string
+  publishedAt?: string
   /** Set while `link` is still a redirect. */
   token?: string
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function trimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
+function redactErrorText(raw: unknown, apiKey: string): string {
+  const text =
+    typeof raw === 'string'
+      ? raw
+      : isRecord(raw) && typeof raw.message === 'string'
+        ? raw.message
+        : ''
+  return text.trim().replaceAll(apiKey, '[redacted]').slice(0, 300)
 }
 
 function readApiKey(config: WebSearchConfig) {
@@ -136,24 +159,42 @@ async function resolveRedirects(
       signal,
     )
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {})
       console.warn(`SearchApi link resolution returned HTTP ${response.status}; keeping redirects`)
       return
     }
-    const data = (await abortable(response.json(), signal)) as {
-      results?: { id?: string; link?: string; link_token?: string }[]
+    const data: unknown = await abortable(response.json(), signal)
+    if (!isRecord(data)) return
+    const resolveError = redactErrorText(data.error, apiKey)
+    if (resolveError) {
+      console.warn(`SearchApi link resolution returned error: ${resolveError}; keeping redirects`)
     }
-    for (const entry of data.results ?? []) {
-      // An entry that still carries its token was not resolved.
-      if (entry.link_token || typeof entry.link !== 'string') continue
-      const candidate = entry.id === undefined ? undefined : pending.get(entry.id)
-      if (candidate && isReadableUrl(entry.link)) {
-        candidate.link = entry.link
+    const results = Array.isArray(data.results) ? data.results : []
+    for (const entry of results) {
+      // An entry that still carries its token or an error was not resolved.
+      if (
+        !isRecord(entry) ||
+        entry.link_token ||
+        entry.error ||
+        typeof entry.id !== 'string' ||
+        typeof entry.link !== 'string'
+      ) {
+        continue
+      }
+      const resolvedLink = entry.link.trim()
+      const candidate = pending.get(entry.id)
+      if (candidate && isReadableUrl(resolvedLink)) {
+        candidate.link = resolvedLink
         candidate.token = undefined
       }
     }
   } catch (error) {
     throwIfAborted(callerSignal)
-    console.warn('SearchApi link resolution failed; keeping redirects:', error)
+    const message = redactErrorText(
+      error instanceof Error ? error.message : 'Unknown error',
+      apiKey,
+    )
+    console.warn('SearchApi link resolution failed; keeping redirects:', message)
   }
 }
 
@@ -188,51 +229,76 @@ export async function searchWithSearchApi(
       }),
       signal,
     )
-    let data: { organic_results?: SearchApiResult[]; error?: string }
+    let parsed: unknown
     try {
-      data = await abortable(response.json(), signal)
+      parsed = await abortable(response.json(), signal)
     } catch (error) {
       throwIfAborted(signal)
       // Error bodies from the edge may not be JSON. Keep their HTTP status.
-      if (response.ok && !(error instanceof SyntaxError)) throw error
-      data = {}
+      if (response.ok) throw error
+      parsed = undefined
     }
+    if (response.ok && !isRecord(parsed)) {
+      throw new Error('unexpected response shape')
+    }
+    const data = isRecord(parsed) ? parsed : {}
     // Zero results is a 200 with this error, or a 200 with neither field.
-    if (!response.ok || (data.error && data.error !== NO_RESULTS_ERROR)) {
-      const detail = data.error ? String(data.error).replaceAll(apiKey, '[redacted]') : ''
+    if (!response.ok || (data.error !== undefined && data.error !== NO_RESULTS_ERROR)) {
+      const detail = redactErrorText(data.error, apiKey)
       throw new SearchApiHttpError(detail || `HTTP ${response.status}`, response.status)
     }
-    rows = data.organic_results ?? []
+    if (data.organic_results !== undefined && !Array.isArray(data.organic_results)) {
+      throw new Error('unexpected response shape')
+    }
+    rows = (data.organic_results ?? []) as SearchApiResult[]
   } catch (error: unknown) {
     throwIfAborted(signal)
     if (isAbortError(error)) throw error
-    console.error('SearchApi search failed:', error)
-    const message = error instanceof Error ? error.message : 'Unknown error'
+    const rawMessage = error instanceof Error ? error.message : 'Unknown error'
+    const message = redactErrorText(rawMessage, apiKey) || 'Unknown error'
     throw error instanceof SearchApiHttpError
-      ? new SearchApiHttpError(`SearchApi Error: ${message}`, error.status, { cause: error })
-      : new Error(`SearchApi Error: ${message}`, { cause: error })
+      ? new SearchApiHttpError(`SearchApi Error: ${message}`, error.status)
+      : new Error(`SearchApi Error: ${message}`)
   }
 
   const candidates = rows
-    .filter((r) => typeof r.link === 'string' && isReadableUrl(r.link) && r.snippet)
+    .flatMap<Candidate>((r) => {
+      if (!isRecord(r)) return []
+      const link = trimmedString(r.link)
+      const snippet = trimmedString(r.snippet)
+      if (!link || !isReadableUrl(link) || !snippet) return []
+      const title = trimmedString(r.title)
+      const domain = trimmedString(r.domain)
+      const publishedAt = trimmedString(r.iso_date) ?? trimmedString(r.date)
+      const token = trimmedString(r.link_token)
+      return [
+        {
+          link,
+          snippet,
+          ...(title ? { title } : {}),
+          ...(domain ? { domain } : {}),
+          ...(publishedAt ? { publishedAt } : {}),
+          ...(token ? { token } : {}),
+        },
+      ]
+    })
     // Without a domain filter nothing is dropped later, so only the kept rows are resolved.
     .slice(0, domains.length ? undefined : maxResults)
-    .map((r): Candidate => ({ row: r, link: r.link!, token: r.link_token || undefined }))
   if (config.searchApiResolveLinks)
     await resolveRedirects(config, apiKey, candidates, options.signal)
 
   return candidates
-    .filter(({ row, link, token }) => {
+    .filter(({ domain, link, token }) => {
       if (!domains.length) return true
       // A redirect hides the publisher, so its host comes from `domain`; without one it is dropped.
-      return hostMatches(token ? row.domain : urlHost(link), domains)
+      return hostMatches(token ? domain : urlHost(link), domains)
     })
     .slice(0, maxResults)
-    .map(({ row, link }) => ({
-      content: row.snippet!,
+    .map(({ link, snippet, title, publishedAt }) => ({
+      content: snippet,
       sourceType: 'search-result' as const,
       url: link,
-      ...(row.title ? { title: row.title } : {}),
-      ...(row.iso_date || row.date ? { publishedAt: row.iso_date || row.date } : {}),
+      ...(title ? { title } : {}),
+      ...(publishedAt ? { publishedAt } : {}),
     }))
 }
