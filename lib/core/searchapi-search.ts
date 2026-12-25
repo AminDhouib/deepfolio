@@ -2,6 +2,7 @@ import { createSearchRequestSignal } from '~~/lib/core/search-request'
 import type { WebSearchConfig, WebSearchOptions } from '~~/lib/core/web-search'
 import type { WebSearchResult } from '~~/shared/types/types'
 import { abortable, isAbortError, throwIfAborted } from '~~/shared/utils/abort'
+import { getSearchFailureReason } from '~~/shared/utils/search-failure'
 import type { SearchLimitation } from '~~/shared/utils/search-plan'
 import { isReadableUrl } from '~~/shared/utils/source-url'
 
@@ -243,7 +244,7 @@ export async function searchWithSearchApi(
     }
     const data = isRecord(parsed) ? parsed : {}
     // Zero results is a 200 with this error, or a 200 with neither field.
-    if (!response.ok || (data.error !== undefined && data.error !== NO_RESULTS_ERROR)) {
+    if (!response.ok || (Boolean(data.error) && data.error !== NO_RESULTS_ERROR)) {
       const detail = redactErrorText(data.error, apiKey)
       throw new SearchApiHttpError(detail || `HTTP ${response.status}`, response.status)
     }
@@ -256,9 +257,14 @@ export async function searchWithSearchApi(
     if (isAbortError(error)) throw error
     const rawMessage = error instanceof Error ? error.message : 'Unknown error'
     const message = redactErrorText(rawMessage, apiKey) || 'Unknown error'
-    throw error instanceof SearchApiHttpError
-      ? new SearchApiHttpError(`SearchApi Error: ${message}`, error.status)
-      : new Error(`SearchApi Error: ${message}`)
+    if (error instanceof SearchApiHttpError) {
+      throw new SearchApiHttpError(`SearchApi Error: ${message}`, error.status)
+    }
+    const reason = getSearchFailureReason(error)
+    const failure = new Error(`SearchApi Error: ${message}`)
+    if (reason === 'network') Object.assign(failure, { code: 'ERR_NETWORK' })
+    else if (reason === 'timeout') Object.assign(failure, { code: 'ETIMEDOUT' })
+    throw failure
   }
 
   const candidates = rows

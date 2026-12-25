@@ -1685,6 +1685,8 @@ describe('searchapi provider', () => {
     )
     for (const body of [
       { error: "Google didn't return any results." },
+      { error: null },
+      { error: '' },
       { search_metadata: { status: 'Success' } },
       { organic_results: [{ title: 'No link', snippet: 'orphan' }, { link: 'https://e.com' }] },
     ]) {
@@ -1796,21 +1798,37 @@ describe('searchapi provider', () => {
       }
     }
 
-    const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
-      throw new TypeError(`network boom leaking ${secret}`)
-    })
-    try {
-      await assert.rejects(
-        () => searchWeb({ provider: 'searchapi', apiKey: secret }, 'query'),
-        (error: Error) => {
-          assert.ok(error.message.includes('[redacted]'))
-          assert.equal(error.message.includes(secret), false)
-          assert.equal(error.cause, undefined)
-          return true
-        },
-      )
-    } finally {
-      fetchMock.mock.restore()
+    for (const [thrown, expectedReason] of [
+      [new TypeError('Failed to fetch'), 'network'],
+      [
+        Object.assign(new TypeError(`network boom leaking ${secret}`), {
+          cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }),
+        }),
+        'network',
+      ],
+      [
+        Object.assign(new TypeError(`timed out leaking ${secret}`), {
+          cause: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }),
+        }),
+        'timeout',
+      ],
+    ] as const) {
+      const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+        throw thrown
+      })
+      try {
+        await assert.rejects(
+          () => searchWeb({ provider: 'searchapi', apiKey: secret }, 'query'),
+          (error: Error) => {
+            assert.equal(getSearchFailureReason(error), expectedReason)
+            assert.equal(error.message.includes(secret), false)
+            assert.equal(error.cause, undefined)
+            return true
+          },
+        )
+      } finally {
+        fetchMock.mock.restore()
+      }
     }
   })
 
