@@ -244,6 +244,14 @@
       link: 'https://serply.io',
     },
     {
+      label: 'SearchApi',
+      value: 'searchapi',
+      help: 'settings.webSearch.providers.searchapi.help',
+      // Only kept for easy reference in i18n Ally
+      _help: t('settings.webSearch.providers.searchapi.help'),
+      link: 'https://www.searchapi.io',
+    },
+    {
       label: 'Keenable',
       value: 'keenable',
       help: 'settings.webSearch.providers.keenable.help',
@@ -261,6 +269,10 @@
     },
   ])
   const tavilySearchTopicOptions = ['general', 'news', 'finance']
+  const searchApiResolveLinks = computed({
+    get: () => config.value.webSearch.searchApiResolveLinks ?? false,
+    set: (value: boolean) => (config.value.webSearch.searchApiResolveLinks = value),
+  })
   const selectedAiProvider = computed(() =>
     aiProviderOptions.value.find((o) => o.value === config.value.ai.provider),
   )
@@ -940,6 +952,14 @@
                   />
                 </UFormField>
               </template>
+              <!-- SearchApi-specific settings. Server Mode uses NUXT_SEARCH_API_RESOLVE_LINKS. -->
+              <UFormField
+                v-if="config.webSearch.provider === 'searchapi' && !isServerMode"
+                :label="$t('settings.webSearch.providers.searchapi.resolveLinks')"
+                :help="$t('settings.webSearch.providers.searchapi.resolveLinksHelp')"
+              >
+                <USwitch v-model="searchApiResolveLinks" />
+              </UFormField>
               <ReuseProbeControls
                 v-if="!isServerMode"
                 section="web-search"

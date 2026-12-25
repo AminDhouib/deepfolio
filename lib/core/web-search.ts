@@ -12,6 +12,7 @@ import {
   searchWithKeenable,
 } from '~~/lib/core/keenable-search'
 import { createRequestLimiter } from '~~/lib/core/rate-limit'
+import { buildSearchApiFilters, searchWithSearchApi } from '~~/lib/core/searchapi-search'
 import { createSearchRequestSignal, SEARCH_REQUEST_TIMEOUT_MS } from '~~/lib/core/search-request'
 import {
   buildTinyFishFilters,
@@ -57,10 +58,13 @@ export type WebSearchConfig = {
   googlePseId?: string
   tavilyAdvancedSearch?: boolean
   tavilySearchTopic?: 'general' | 'news' | 'finance'
+  /** SearchApi: swap `google.com/goto` redirects for publisher URLs. Defaults to `false` */
+  searchApiResolveLinks?: boolean
   /**
    * Custom fetch implementation (server-only). Used to route Google PSE /
-   * You.com / Context / Serply / Keenable / Exa / TinyFish requests through an outbound proxy. The Axios
-   * paths for Tavily and Firecrawl use `HTTP(S)_PROXY` instead. Never set in the browser.
+   * You.com / Context / Serply / SearchApi / Keenable / Exa / TinyFish requests through an outbound
+   * proxy. The Axios paths for Tavily and Firecrawl use `HTTP(S)_PROXY` instead. Never set
+   * in the browser.
    */
   fetch?: typeof fetch
 }
@@ -198,6 +202,10 @@ export function buildSearchFilters(provider: ConfigWebSearchProvider, options: W
       // Explicit publication-date windows (cdr) are not applied reliably.
       limitations: hasDates ? ['time' as const] : [],
     }
+  }
+  if (provider === 'searchapi') {
+    const { searchapi, limitations } = buildSearchApiFilters(options)
+    return { google: {}, firecrawl: {}, tavily: {}, searchapi, limitations }
   }
   if (provider === 'context') {
     const { context, limitations } = buildContextFilters(options)
@@ -598,6 +606,8 @@ export async function searchWeb(
       throw new Error('WebRouter requires Server Mode (NUXT_PUBLIC_SERVER_MODE=true).')
     case 'serply':
       return searchWithSerply(config, query, options)
+    case 'searchapi':
+      return searchWithSearchApi(config, query, options)
     case 'context':
       return searchWithContext(config, query, options)
     case 'keenable':

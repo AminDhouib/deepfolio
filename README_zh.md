@@ -105,16 +105,17 @@ docker run -p 3000:3000 --name deepfolio -d deepfolio
 | 类型 | 支持的服务商 |
 | --- | --- |
 | AI | OpenAI 兼容端点（`openai-compatible`，包括通过自定义 API 地址接入的 [ApiSmart](https://www.apismart.ai)）、SiliconFlow（`siliconflow`）、302.AI（`302-ai`）、DeepSeek（`deepseek`）、OpenRouter（`openrouter`）、Requesty（`requesty`）、Ollama（`ollama`）、LiteLLM（`litellm`）。 |
-| 联网搜索 | Tavily（`tavily`，每月 1,000 免费积分）、[Firecrawl](https://firecrawl.dev)（`firecrawl`，云服务或自托管）、fastCRW（`crw`，云服务或自托管）、[Context.dev](https://context.dev)（`context`，仅服务端模式）、Google PSE（`google-pse`）、You.com（`youcom`，免密钥可用）、[Serply](https://serply.io)（`serply`）、Parallel（`parallel`，免费免密钥，仅服务端模式）、[Keenable](https://keenable.ai)（`keenable`，可免密钥使用）、[Exa](https://exa.ai)（`exa`，仅服务端模式）、[TinyFish](https://www.tinyfish.ai)（`tinyfish`）、[WebRouter](https://github.com/Nimbleway/webrouter)（`webrouter`，可免密钥使用，仅服务端模式）。 |
+| 联网搜索 | Tavily（`tavily`，每月 1,000 免费积分）、[Firecrawl](https://firecrawl.dev)（`firecrawl`，云服务或自托管）、fastCRW（`crw`，云服务或自托管）、[Context.dev](https://context.dev)（`context`，仅服务端模式）、Google PSE（`google-pse`）、You.com（`youcom`，免密钥可用）、[Serply](https://serply.io)（`serply`）、[SearchApi](https://www.searchapi.io)（`searchapi`）、Parallel（`parallel`，免费免密钥，仅服务端模式）、[Keenable](https://keenable.ai)（`keenable`，可免密钥使用）、[Exa](https://exa.ai)（`exa`，仅服务端模式）、[TinyFish](https://www.tinyfish.ai)（`tinyfish`）、[WebRouter](https://github.com/Nimbleway/webrouter)（`webrouter`，可免密钥使用，仅服务端模式）。 |
 
 ### 服务配置与限制
 
-- Tavily、Google PSE、You.com、Context.dev、Serply、Keenable、Exa 和 TinyFish 支持在 `NUXT_WEB_SEARCH_API_KEY` 中填写逗号分隔的多个密钥，以轮换使用，例如 `key1,key2,key3`。
+- Tavily、Google PSE、You.com、Context.dev、Serply、SearchApi、Keenable、Exa 和 TinyFish 支持在 `NUXT_WEB_SEARCH_API_KEY` 中填写逗号分隔的多个密钥，以轮换使用，例如 `key1,key2,key3`。
 - Google PSE 需要同时配置 `NUXT_WEB_SEARCH_API_KEY` 和 `NUXT_PUBLIC_GOOGLE_PSE_ID`。
 - 使用自托管的 Firecrawl 时，通过 `NUXT_WEB_SEARCH_API_BASE` 指定接口地址。
 - fastCRW（`crw`）是兼容 Firecrawl 的网页抓取工具，以单个二进制文件分发。默认云端地址为 `https://fastcrw.com/api`。将 fastCRW 密钥（`CRW_API_KEY`）填入 `NUXT_WEB_SEARCH_API_KEY`；自托管时通过 `NUXT_WEB_SEARCH_API_BASE` 指定服务地址。
 - You.com（`youcom`）从 `NUXT_WEB_SEARCH_API_KEY` 读取密钥（可选，支持逗号分隔多密钥轮询）。未设置密钥时使用免密钥端点（每日配额有限）；可在 https://you.com/platform/api-keys 获取密钥。
 - Serply（`serply`）通过 [Serply API](https://serply.io/docs) 返回 Google 网页和新闻结果，密钥从 `NUXT_WEB_SEARCH_API_KEY` 读取（支持逗号分隔多密钥轮询）。时间范围、新闻意图、语言和域名过滤会原生生效；明确的发布日期区间不会。
+- SearchApi（`searchapi`）通过 [SearchApi](https://www.searchapi.io/docs/google) 返回 Google 网页结果（新闻意图时返回 Google 新闻结果），密钥从 `NUXT_WEB_SEARCH_API_KEY` 读取（支持逗号分隔多密钥轮询）。时间范围、明确的日期区间、新闻意图、语言和域名过滤会原生生效；Google 新闻不支持按语言过滤，新闻搜索会报告这一限制。许多 Google 链接以 `google.com/goto` 跳转链接返回，默认保留。如需通过一次额外的批量请求解析为原始网址，可在设置中开启 **解析 Google 链接**（客户端模式），或设置 `NUXT_SEARCH_API_RESOLVE_LINKS=true`（服务端模式）；每次搜索最多增加 30 秒，未能及时解析的链接仍为跳转链接。跳转链接保留 `google.com/goto` 地址，因此域名排除和去重无法识别其原始网站；启用域名过滤时，只有 SearchApi 报告的原始域名匹配才会保留。由于 `google_news` 结果在未解析的跳转链接上不返回 `domain`，将新闻意图与 `includeDomains` 组合使用时需开启 **解析 Google 链接**（`NUXT_SEARCH_API_RESOLVE_LINKS=true`）。
 - Keenable（`keenable`）从 `NUXT_WEB_SEARCH_API_KEY` 读取密钥（可选，支持逗号分隔多密钥轮询）。未设置密钥时使用公共端点，每个 IP 每小时 1,000 次、每秒 10 次请求（[速率限制](https://docs.keenable.ai/rate-limits)）；在 https://docs.keenable.ai/api-keys 获取密钥可取消每小时上限。搜索会发送查询内容，页面读取会发送来源 URL；免密钥请求会记录查询或 URL、IP 地址和 User-Agent（[说明](https://docs.keenable.ai/authentication#try-it-without-a-key)）。时间范围、明确日期和单个域名会原生生效；新闻意图、多个域名和语言会作为限制提示。客户端模式和服务端模式均可使用，也可替代 Google PSE：Google 已表示现有 Custom Search JSON API 用户需在 2027 年 1 月 1 日前迁移（[说明](https://developers.google.com/custom-search/v1/overview)）。
 - Context.dev（`context`）仅支持服务端模式：尚未验证浏览器能否读取所有错误响应的 CORS 标头。将 `NUXT_WEB_SEARCH_API_KEY` 设为来自 https://context.dev 的密钥（支持逗号分隔多密钥轮询），固定使用 `https://api.context.dev/v1` 获取与查询相关的 Highlights 并按需读取 Markdown 页面。调用消耗 Context 积分；新闻意图和明确的发布日期区间会提示不支持，部分搜索批次会保留可用结果，不完整页面则不可用。
 - Exa（`exa`）仅支持服务端模式：官方 API 不为公网来源的 POST 响应返回 CORS 标头，浏览器无法读取响应。将 `NUXT_WEB_SEARCH_API_KEY` 设为一个 [API 密钥](https://dashboard.exa.ai/api-keys)，或填入多个以逗号分隔的密钥用于轮询。固定使用 `https://api.exa.ai`：`/search` 返回摘要片段，`/contents` 按需获取页面主要正文供精读。支持新闻、发布日期和多域名筛选；语言筛选会提示不支持。
@@ -247,6 +248,7 @@ NUXT_WEB_SEARCH_API_BASE=http://127.0.0.1:8000/mcp
 | `NUXT_PUBLIC_GOOGLE_PSE_ID` | Google 可编程搜索引擎 ID，使用 Google PSE 时必填。 | 未设置 |
 | `NUXT_WEB_SEARCH_API_KEY` | 仅服务端使用的搜索 API 密钥。免密钥服务是否可填见上方说明。 | 未设置 |
 | `NUXT_WEB_SEARCH_API_BASE` | 仅服务端使用，用于指定自托管 Firecrawl 或 fastCRW 的 API 基础地址。 | 服务商默认值 |
+| `NUXT_SEARCH_API_RESOLVE_LINKS` | 仅用于 SearchApi：将 `google.com/goto` 跳转链接解析为原始网址（设为 `true` 时启用），每次搜索最多增加 30 秒。 | `false` |
 
 ### 代理变量（服务端模式）
 
@@ -271,8 +273,8 @@ NUXT_NO_PROXY=localhost,127.0.0.1,::1
 ```
 
 - 支持 `http`、`https`、`socks5`、`socks5h`、`socks`。
-- `http(s)` 代理全覆盖：AI 服务商、Google PSE、You.com、Context.dev、Serply、Parallel、Keenable、Exa、TinyFish，以及 Tavily、Firecrawl 和 CRW。
-- `socks*` 代理覆盖 AI 服务商、Google PSE、You.com、Context.dev、Serply、Parallel、Keenable、Exa 和 TinyFish。Tavily、Firecrawl 和 CRW 通过 Axios 直连。多数代理商同一网关的 `http://` 地址可用相同凭证，要全覆盖请用 `http://`。
+- `http(s)` 代理全覆盖：AI 服务商、Google PSE、You.com、Context.dev、Serply、SearchApi、Parallel、Keenable、Exa、TinyFish，以及 Tavily、Firecrawl 和 CRW。
+- `socks*` 代理覆盖 AI 服务商、Google PSE、You.com、Context.dev、Serply、SearchApi、Parallel、Keenable、Exa 和 TinyFish。Tavily、Firecrawl 和 CRW 通过 Axios 直连。多数代理商同一网关的 `http://` 地址可用相同凭证，要全覆盖请用 `http://`。
 - `NUXT_NO_PROXY` 支持 `*`、精确主机和父域名（`example.com` 同时匹配 `api.example.com`）。默认覆盖回环地址；若本地网关或自托管抓取服务使用其他主机名，可将其加入直连列表。
 - 未设置 `NUXT_PROXY_URL` 时，兼容标准的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 环境变量。
 - 日志中的代理密码会自动脱敏。

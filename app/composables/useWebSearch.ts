@@ -11,5 +11,6 @@ export const useWebSearch = (): WebSearchFunction => {
     googlePseId: config.webSearch.googlePseId,
     tavilyAdvancedSearch: config.webSearch.tavilyAdvancedSearch,
     tavilySearchTopic: config.webSearch.tavilySearchTopic,
+    searchApiResolveLinks: config.webSearch.searchApiResolveLinks,
   })
 }

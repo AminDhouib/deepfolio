@@ -30,6 +30,7 @@ export const searchProviderSchema = z.enum([
   'youcom',
   'parallel',
   'serply',
+  'searchapi',
   'keenable',
   'exa',
   'webrouter',

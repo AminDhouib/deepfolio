@@ -17,6 +17,7 @@ export type ConfigWebSearchProvider =
   | 'youcom'
   | 'parallel'
   | 'serply'
+  | 'searchapi'
   | 'keenable'
   | 'exa'
   | 'webrouter'
@@ -65,6 +66,8 @@ export interface ConfigWebSearch {
   tavilyAdvancedSearch?: boolean
   /** Tavily: search topic. Defaults to `general` */
   tavilySearchTopic?: 'general' | 'news' | 'finance'
+  /** SearchApi: swap `google.com/goto` redirects for publisher URLs. Defaults to `false` */
+  searchApiResolveLinks?: boolean
   googlePseId?: string // Google PSE ID
 }
 
@@ -91,6 +94,8 @@ export interface ServerRuntimeConfig {
   webSearchSearchLanguage: string
   tavilyAdvancedSearch: boolean
   tavilySearchTopic: 'general' | 'news' | 'finance'
+  /** `NUXT_SEARCH_API_RESOLVE_LINKS`: a string, or a boolean once Nuxt has parsed it. */
+  searchApiResolveLinks?: string | boolean
   googlePseId?: string
 }
 

@@ -2,6 +2,7 @@ import { CONTEXT_API_BASE, isContextKeyError } from '~~/lib/core/context-search'
 import type { RuntimeConfig } from 'nuxt/schema'
 import { EXA_API_BASE, isExaKeyError } from '~~/lib/core/exa-search'
 import { KEENABLE_API_BASE } from '~~/lib/core/keenable-search'
+import { isSearchApiKeyError } from '~~/lib/core/searchapi-search'
 import { isTinyFishKeyError, TINYFISH_FETCH_ENDPOINT } from '~~/lib/core/tinyfish-search'
 import {
   createRequestLimiter,
@@ -146,6 +147,7 @@ const pooledProviders = {
   'google-pse': 'Google PSE',
   youcom: 'You.com',
   serply: 'Serply',
+  searchapi: 'SearchApi',
   keenable: 'Keenable',
   exa: 'Exa',
   tinyfish: 'TinyFish',
@@ -166,6 +168,7 @@ const providerKeyErrorCheckers: Partial<
   context: isContextKeyError,
   exa: isExaKeyError,
   tinyfish: isTinyFishKeyError,
+  searchapi: isSearchApiKeyError,
 }
 
 function isDefaultReadKeyError(error: unknown) {
@@ -243,6 +246,9 @@ export function createServerWebSearch(runtimeConfig: RuntimeConfig) {
             googlePseId: config.googlePseId,
             tavilyAdvancedSearch: config.tavilyAdvancedSearch,
             tavilySearchTopic: config.tavilySearchTopic as WebSearchConfig['tavilySearchTopic'],
+            // Nuxt parses `true` from the environment into a boolean, but not `True`.
+            searchApiResolveLinks:
+              String(runtimeConfig.searchApiResolveLinks).trim().toLowerCase() === 'true',
             fetch: proxyFetch,
           })
   const limit = getServerWebSearchLimiter(

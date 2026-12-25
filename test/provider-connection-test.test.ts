@@ -110,6 +110,12 @@ describe('search connection test', () => {
       auth: ['x-api-key', 'key'],
     },
     {
+      config: { provider: 'searchapi', apiKey: 'key' },
+      url: 'https://www.searchapi.io/api/v1/search?engine=google&q=example.com',
+      auth: ['authorization', 'Bearer key'],
+      response: { search_metadata: { status: 'Success' }, organic_results: [] },
+    },
+    {
       config: { provider: 'keenable', apiKey: 'key' },
       url: 'https://api.keenable.ai/v1/search',
       auth: ['x-api-key', 'key'],

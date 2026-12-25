@@ -153,6 +153,11 @@
         "serply": {
           "help": "通过 Serply API 进行网页搜索（Google 结果）。需要 API 密钥，可在 {0} 获取。"
         },
+        "searchapi": {
+          "help": "通过 SearchApi 进行网页搜索（Google 网页和 Google 新闻结果）。需要 API 密钥，可在 {0} 获取。",
+          "resolveLinks": "解析 Google 链接",
+          "resolveLinksHelp": "将 Google 跳转链接替换为原始网址。每次搜索最多增加 30 秒，因此默认关闭；关闭时，来源可能显示 google.com 链接，也更难过滤已排除的网站。"
+        },
         "exa": {
           "help": "仅支持服务端模式。通过 Exa 搜索网页并按需读取页面正文。需要 API 密钥，可在 {0} 获取。"
         },
